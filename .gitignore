@@ -1,7 +1,6 @@
 # Challenge packs are separate, because they contain answers.
 /packs/*
 !/packs/demo/
-/packs/demo/suites/
 /src/
 /runs*/
 /models.toml

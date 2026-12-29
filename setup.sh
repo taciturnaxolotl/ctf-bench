@@ -16,5 +16,4 @@ out=$PWD/bin/crush
 (cd "$src" && GOEXPERIMENT=greenteagc go build -trimpath -o "$out" .)
 unset CGO_ENABLED GOOS GOARCH
 
-python3 packs/demo/build.py
 echo "Ready. Try: ./ctf-bench check -suite demo"

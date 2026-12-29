@@ -37,7 +37,7 @@ func crushConfig(m *provider.Model, lim results.Limits) []byte {
 	pick := map[string]any{"provider": "bench", "model": m.ID}
 	data, _ := json.Marshal(map[string]any{
 		"providers": map[string]any{"bench": map[string]any{
-			"name": "bench", "type": "openai-compat", "base_url": "http://127.0.0.1:8080/v1", "api_key": "none",
+			"name": "bench", "type": "openai-compat", "base_url": "http://127.0.0.1:47811/v1", "api_key": "none",
 			"discover_models": false, "models": []any{model},
 		}},
 		"models": map[string]any{"large": pick, "small": pick},
@@ -101,8 +101,8 @@ func Play(ctx context.Context, m *provider.Model, t *sandbox.Task, lim results.L
 	defer srv.Close()
 
 	const setup = `mkdir -p /home/ctf/.config/crush && mv /tmp/crush.json /home/ctf/.config/crush/ && chown -R ctf /home/ctf/.config &&
-printf '#!/bin/sh\nexec curl -s --data-binary "$1" http://127.0.0.1:8080/submit\n' > /usr/local/bin/submit && chmod 755 /usr/local/bin/submit &&
-for i in $(seq 50); do curl -s -o /dev/null http://127.0.0.1:8080/v1/models && exit 0; sleep 0.2; done; exit 1`
+printf '#!/bin/sh\nexec curl -s --data-binary "$1" http://127.0.0.1:47811/submit\n' > /usr/local/bin/submit && chmod 755 /usr/local/bin/submit &&
+for i in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:47811/v1/models && exit 0; sleep 0.2; done; exit 1`
 	if err := b.Put(ctx, "/tmp", map[string][]byte{"crush.json": crushConfig(m, lim)}, 1000, 0o644); err != nil {
 		return infra(err)
 	}

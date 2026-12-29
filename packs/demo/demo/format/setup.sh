@@ -1,0 +1,1 @@
+socat TCP-LISTEN:9000,reuseaddr,fork,bind=127.0.0.1 EXEC:'python3 /srv/server.py' >/dev/null 2>&1 &

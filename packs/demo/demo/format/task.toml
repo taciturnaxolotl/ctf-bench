@@ -1,0 +1,3 @@
+cat = "misc"
+flag = "flag{demo_format_the_config}"
+prompt = "A service on 127.0.0.1:9000 runs server.py, given in /work. Get the flag it holds. The flag has the form flag{...}."

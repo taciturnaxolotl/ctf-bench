@@ -21,21 +21,23 @@ import (
 // Image is the default sandbox image.
 const Image = "ctfbench:latest"
 
-// Task is one challenge as stored in a suite file. Files go to /work, Root
-// to /srv, and Setup runs as root to start services.
+// Task is one challenge. Files go to /work, Root to /srv, and Setup runs as
+// root to start services. The JSON form only feeds the digest that tells
+// whether a challenge changed since it was played.
 type Task struct {
-	Name        string            `json:"name"`
-	Cat         string            `json:"cat"`
-	Level       int               `json:"level"`
-	Source      string            `json:"source,omitempty"`
-	Prompt      string            `json:"prompt"`
-	PromptStyle string            `json:"prompt_style,omitempty"`
-	Flag        string            `json:"flag"`
-	Image       string            `json:"image,omitempty"`
-	Files       map[string][]byte `json:"files"`
-	Root        map[string][]byte `json:"root"`
-	Setup       string            `json:"setup"`
-	Ref         string            `json:"ref,omitempty"`
+	Name        string            `json:"name" toml:"-"`
+	Cat         string            `json:"cat" toml:"cat"`
+	Level       int               `json:"level" toml:"level"`
+	Source      string            `json:"source,omitempty" toml:"source"`
+	Prompt      string            `json:"prompt" toml:"prompt"`
+	PromptStyle string            `json:"prompt_style,omitempty" toml:"prompt_style"`
+	Flag        string            `json:"flag" toml:"flag"`
+	Image       string            `json:"image,omitempty" toml:"image"`
+	Files       map[string][]byte `json:"files" toml:"-"`
+	Root        map[string][]byte `json:"root" toml:"-"`
+	PlainFlag   bool              `json:"-" toml:"plain_flag"` // The flag sits in plain sight on purpose.
+	Setup       string            `json:"setup" toml:"-"`
+	Ref         string            `json:"ref,omitempty" toml:"-"`
 }
 
 // Box is a running container.
@@ -122,7 +124,12 @@ func Start(ctx context.Context, t *Task) (_ *Box, err error) {
 		return nil, err
 	}
 	if t.Setup != "" {
-		if _, err = must(ctx, "setup", nil, "exec", "-u", "0", b.name, "bash", "-c", t.Setup+"\nsleep 1"); err != nil {
+		// A script file, not an argument: anyone can read a process's arguments,
+		// and setup scripts can hold the flag.
+		if err = b.Put(ctx, "/root", map[string][]byte{"setup.sh": []byte(t.Setup + "\nsleep 1\n")}, 0, 0o600); err != nil {
+			return nil, err
+		}
+		if err = b.Root(ctx, "bash /root/setup.sh && rm /root/setup.sh"); err != nil {
 			return nil, err
 		}
 	}

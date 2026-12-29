@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -26,6 +25,7 @@ import (
 	"github.com/taciturnaxolotl/ctf-bench/internal/provider"
 	"github.com/taciturnaxolotl/ctf-bench/internal/results"
 	"github.com/taciturnaxolotl/ctf-bench/internal/sandbox"
+	"github.com/taciturnaxolotl/ctf-bench/internal/suite"
 	"github.com/taciturnaxolotl/ctf-bench/internal/web"
 )
 
@@ -105,17 +105,9 @@ func (o options) tasks() (jobs []job, err error) {
 		return nil, err
 	}
 	for _, s := range strings.Split(o.suites, ",") {
-		found, _ := filepath.Glob(filepath.Join("packs", "*", "suites", s+".json"))
-		if len(found) != 1 {
-			return nil, fmt.Errorf("suite %q is in %d packs, want 1", s, len(found))
-		}
-		data, err := os.ReadFile(found[0])
+		tasks, err := suite.Load("packs", s)
 		if err != nil {
 			return nil, err
-		}
-		var tasks map[string]*sandbox.Task
-		if err := json.Unmarshal(data, &tasks); err != nil {
-			return nil, fmt.Errorf("suite %s: %w", s, err)
 		}
 		for _, t := range tasks {
 			if only.MatchString(t.Name) {
@@ -156,17 +148,19 @@ func check(ctx context.Context, o options) error {
 	each(jobs, o.jobs, func(j job) {
 		t := j.task
 		verdict := func() string {
-			if t.Ref == "" {
-				return "no reference"
-			}
 			b, err := sandbox.Start(ctx, t)
 			if err != nil {
 				return err.Error()
 			}
 			defer b.Close()
-			leak, _, _ := strings.Cut(b.Sh(ctx, "grep -rlF '"+t.Flag+"' /work /tmp /etc /opt /var /home 2>/dev/null", time.Minute), "\n")
-			if strings.HasPrefix(leak, "/") {
-				return "LEAKS IN " + leak
+			if err := b.Put(ctx, "/tmp", map[string][]byte{".flag": []byte(strings.TrimSpace(t.Flag))}, 1000, 0o600); err != nil {
+				return err.Error()
+			}
+			if leak := strings.TrimSpace(b.Sh(ctx, findLeak, time.Minute)); leak != "" && !t.PlainFlag {
+				return "FLAG IS READABLE\n" + leak
+			}
+			if t.Ref == "" {
+				return "no reference"
 			}
 			if err := b.Put(ctx, "/tmp", map[string][]byte{"ref.py": []byte(t.Ref)}, 1000, 0o644); err != nil {
 				return err.Error()
@@ -192,8 +186,19 @@ func check(ctx context.Context, o options) error {
 	return nil
 }
 
+// findLeak looks for the flag in files and process arguments the player can
+// read. /work is included: a challenge meant to hide it there sets plain_flag.
+const findLeak = `flag=$(cat /tmp/.flag); rm /tmp/.flag
+ls /srv 2>/dev/null
+find /work /tmp /etc /opt /var /home /root /run /dev/shm \( -path /opt/sage -o -path /opt/mamba -o -path /opt/bench \) -prune -o -type f -readable -print0 2>/dev/null | xargs -0 grep -lF -- "$flag" 2>/dev/null
+for p in /proc/[0-9]*; do
+	[ "$p" = "/proc/$$" ] && continue
+	for f in cmdline environ; do { tr '\\0' ' ' < "$p/$f" | grep -qF -- "$flag" && echo "$p/$f"; } 2>/dev/null; done
+done
+true`
+
 func digest(t sandbox.Task) string {
-	t.Ref, t.Source = "", ""
+	t.Ref, t.Source, t.PlainFlag = "", "", false
 	data, _ := json.Marshal(t)
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:6])

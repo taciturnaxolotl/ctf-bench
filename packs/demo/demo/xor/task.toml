@@ -1,0 +1,3 @@
+cat = "crypto"
+flag = "flag{demo_single_byte_xor}"
+prompt = "/work/note.hex is a hex-encoded message, XORed with one unknown byte. Recover it. The flag has the form flag{...}."

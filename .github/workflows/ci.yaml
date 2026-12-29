@@ -54,7 +54,6 @@ jobs:
 
       - run: go vet ./...
       - run: go test -race ./...
-      - run: python3 packs/demo/build.py
 
   vulncheck:
     runs-on: ubuntu-latest
