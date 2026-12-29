@@ -119,6 +119,7 @@ type played struct {
 type model struct {
 	Label   string           `json:"label"`
 	Agent   string           `json:"agent"` // "crush" or "claude".
+	Model   string           `json:"model"` // Shared by labels that differ only in harness.
 	Score   results.Interval `json:"score"`
 	Tasks   int              `json:"tasks"`
 	Partial bool             `json:"partial"` // Has not played every challenge others have.
@@ -227,6 +228,22 @@ func agent(harness string) string {
 	return "crush"
 }
 
+// together moves the same model in another harness up beside its best placed
+// entry, and keeps the order otherwise.
+func together(models []*model) []*model {
+	place := map[string]int{}
+	for i, m := range models {
+		if m.Model == "" {
+			m.Model = m.Label
+		}
+		if _, ok := place[m.Model]; !ok {
+			place[m.Model] = i
+		}
+	}
+	slices.SortStableFunc(models, func(a, b *model) int { return cmp.Compare(place[a.Model], place[b.Model]) })
+	return models
+}
+
 // snapshot is everything the page shows. An empty suite means all of them.
 func (s *server) snapshot(suite string) ([]byte, error) {
 	if _, err := s.store.Sync(); err != nil {
@@ -261,7 +278,7 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 		m := get(a.Label)
 		m.add(a.Calls)
 		groups[a.Label] = append(groups[a.Label], a)
-		m.Agent = agent(a.Harness)
+		m.Agent, m.Model = agent(a.Harness), a.Model
 		secs := a.Secs - a.WaitSecs
 		if a.Status == results.Infra {
 			m.Rerun++
@@ -281,7 +298,7 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 		m := get(l.Label)
 		m.Running++
 		if m.Agent == "" {
-			m.Agent = l.Agent
+			m.Agent, m.Model = l.Agent, l.Model
 		}
 		m.add(l.Calls)
 	}
@@ -304,6 +321,7 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 		}
 		return cmp.Or(cmp.Compare(b.Score.Mean, a.Score.Mean), cmp.Compare(a.Label, b.Label))
 	})
+	models = together(models)
 	sort.Slice(done, func(i, j int) bool { return done[i].At > done[j].At })
 	return json.Marshal(map[string]any{
 		"now": time.Now().UnixMilli(), "suite": suite, "suites": slices.Sorted(maps.Keys(suites)), "tasks": len(tasks),

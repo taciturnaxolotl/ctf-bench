@@ -278,7 +278,7 @@ func run(ctx context.Context, o options, labels []string) error {
 		var live string
 		path := results.Path(o.dir, j.label, j.suite, j.task.Name, j.n)
 		show := func(l results.Live) {
-			l.Label, l.Suite, l.N, l.PID = j.label, j.suite, j.n, os.Getpid()
+			l.Label, l.Model, l.Suite, l.N, l.PID = j.label, j.model.ID, j.suite, j.n, os.Getpid()
 			live = results.LivePath(o.dir, l)
 			_ = results.Save(live, l)
 		}
