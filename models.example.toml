@@ -18,3 +18,18 @@ context = 65536
 jobs = 1 # how many jobs do you want running concurrently?
 
 # Optionally you can set effort = "high" or cap = 5 (you can change the values ofc)
+
+# claude goes over its own api and doesnt send costs so it needs prices (dollars per million tokens)
+[providers.anthropic]
+url = "https://api.anthropic.com/v1"
+api = "anthropic"
+key_env = "ANTHROPIC_API_KEY"
+jobs = 4
+
+[models."claude-opus-5.6"]
+provider = "anthropic"
+id = "claude-opus-5-6"
+effort = "medium"
+context = 1000000
+cap = 15
+price = { input = 4, output = 20, cache_read = 0.2, cache_write = 5 }

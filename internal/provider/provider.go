@@ -31,6 +31,8 @@ type Config struct {
 		URL    string `toml:"url"`
 		Auth   string `toml:"auth"`
 		KeyEnv string `toml:"key_env"`
+		// API is "openai", the default, or "anthropic" for the Messages API.
+		API string `toml:"api"`
 		// Jobs is attempts at once across all its models. Without it, models
 		// take turns, which a local server with one model loaded needs.
 		Jobs int `toml:"jobs"`
@@ -42,7 +44,17 @@ type Config struct {
 		Effort   string  `toml:"effort"`
 		Jobs     int     `toml:"jobs"`
 		Context  int     `toml:"context"`
+		// Price is for providers that do not send a cost with each reply.
+		Price Price `toml:"price"`
 	} `toml:"models"`
+}
+
+// Price is in dollars per million tokens.
+type Price struct {
+	Input      float64 `toml:"input"`
+	Output     float64 `toml:"output"`
+	CacheRead  float64 `toml:"cache_read"`
+	CacheWrite float64 `toml:"cache_write"`
 }
 
 // Load reads models.toml.
@@ -55,6 +67,8 @@ func Load(path string) (c Config, err error) {
 type Model struct {
 	Label, ID, Provider, Effort string
 	Jobs, Context               int
+	Anthropic                   bool
+	Price                       Price
 	url                         string
 	auth                        func(context.Context, *http.Request) error
 	cap                         float64
@@ -73,7 +87,9 @@ func New(c Config, label string, spent float64) (*Model, error) {
 		return nil, fmt.Errorf("no provider %q in models.toml", m.Provider)
 	}
 	auth := func(_ context.Context, req *http.Request) error {
-		if key := os.Getenv(p.KeyEnv); key != "" {
+		if key := os.Getenv(p.KeyEnv); key != "" && p.API == "anthropic" {
+			req.Header.Set("X-Api-Key", key)
+		} else if key != "" {
 			req.Header.Set("Authorization", "Bearer "+key)
 		}
 		return nil
@@ -81,22 +97,45 @@ func New(c Config, label string, spent float64) (*Model, error) {
 	if p.Auth == "crush-hyper" {
 		auth = new(crushLogin).authorize
 	}
+	switch p.API {
+	case "", "openai":
+	case "anthropic":
+		if m.Price.Input == 0 || m.Price.Output == 0 {
+			return nil, fmt.Errorf("%s needs a price, because Anthropic does not send costs", label)
+		}
+	default:
+		return nil, fmt.Errorf("provider %s: unknown api %q", m.Provider, p.API)
+	}
+	if p.KeyEnv != "" && os.Getenv(p.KeyEnv) == "" {
+		return nil, fmt.Errorf("%s needs %s to be set", label, p.KeyEnv)
+	}
 	if m.Context == 0 {
 		m.Context = 128000
 	}
 	return &Model{
 		Label: label, ID: m.ID, Provider: m.Provider, Effort: m.Effort, Jobs: m.Jobs, Context: m.Context,
-		url: p.URL, auth: auth, cap: m.Cap, spent: spent,
+		url: p.URL, auth: auth, cap: m.Cap, spent: spent, Anthropic: p.API == "anthropic", Price: m.Price,
 	}, nil
 }
 
-// Post sends a raw chat request with the provider's credentials.
-func (m *Model) Post(ctx context.Context, body []byte) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.url+"/chat/completions", bytes.NewReader(body))
+// Post sends a raw model request with the provider's credentials. beta is the
+// agent's Anthropic-Beta header, if any.
+func (m *Model) Post(ctx context.Context, body []byte, beta string) (*http.Response, error) {
+	path := "/chat/completions"
+	if m.Anthropic {
+		path = "/messages"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.url+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if m.Anthropic {
+		req.Header.Set("Anthropic-Version", "2023-06-01")
+		if beta != "" {
+			req.Header.Set("Anthropic-Beta", beta)
+		}
+	}
 	if err := m.auth(ctx, req); err != nil {
 		return nil, err
 	}
@@ -128,7 +167,7 @@ func (m *Model) Alive(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	resp, err := m.Post(ctx, body)
+	resp, err := m.Post(ctx, body, "")
 	if err != nil {
 		return false
 	}

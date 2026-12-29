@@ -4,6 +4,7 @@
 /src/
 /runs*/
 /models.toml
+/.env
 /bin/
 /ctf-bench
 /fonts/

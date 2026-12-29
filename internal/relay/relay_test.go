@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/taciturnaxolotl/ctf-bench/internal/provider"
 	"github.com/taciturnaxolotl/ctf-bench/internal/results"
@@ -93,5 +94,62 @@ func TestSubmit(t *testing.T) {
 	var a results.Attempt
 	if r.Snapshot(&a); a.Status != results.Solved || a.Wrong != 1 {
 		t.Fatalf("%+v", a)
+	}
+}
+
+func TestAnthropic(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.URL.Path != "/v1/messages" || r.Header.Get("X-Api-Key") != "secret" || r.Header.Get("Anthropic-Version") == "" || r.Header.Get("Anthropic-Beta") != "b" || strings.Contains(string(body), "stream_options") {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		fmt.Fprint(w, "data: {\"type\":\"message_start\",\"message\":{\"model\":\"claude\",\"usage\":{\"input_tokens\":100,\"cache_creation_input_tokens\":200,\"cache_read_input_tokens\":1000,\"output_tokens\":1}}}\n\n"+
+			"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n"+
+			"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"},\"usage\":{\"output_tokens\":500}}\n\n")
+	}))
+	defer up.Close()
+	t.Setenv("BENCH_TEST_KEY", "secret")
+	conf := filepath.Join(t.TempDir(), "models.toml")
+	if err := os.WriteFile(conf, fmt.Appendf(nil, "[providers.p]\napi = \"anthropic\"\nurl = %q\nkey_env = \"BENCH_TEST_KEY\"\n[models.m]\nprovider = \"p\"\nid = \"claude\"\nprice = {input = 4, output = 20, cache_read = 0.2, cache_write = 5}\n", up.URL+"/v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := provider.Load(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := provider.New(c, "m", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(m, "flag{x}", results.Limits{Turns: 9, Tokens: 1000, Reply: 100}, func() {}, func() {})
+	s := httptest.NewServer(r)
+	defer s.Close()
+	req, _ := http.NewRequest(http.MethodPost, s.URL+"/v1/messages", strings.NewReader(ask))
+	req.Header.Set("Anthropic-Beta", "b")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var a results.Attempt
+	r.Snapshot(&a)
+	const want = (100*4 + 200*5 + 1000*0.2 + 500*20) / 1e6
+	if len(a.Calls) != 1 || a.Prompt != 1300 || a.Cached != 1000 || a.Output != 500 || a.USD < want-1e-9 || a.USD > want+1e-9 || a.Calls[0].Finish != Refused || a.Calls[0].FirstMS == 0 || a.Calls[0].Served != "claude" {
+		t.Fatalf("want $%f, got %+v", want, a)
+	}
+}
+
+func TestRefusalsAreNotBilledBeforeOutput(t *testing.T) {
+	var c results.Call
+	m := messages{price: provider.Price{Input: 4, Output: 20}}
+	m.read(&c, []byte(`{"type":"message_start","message":{"usage":{"input_tokens":1000000,"output_tokens":0}}}`), time.Now())
+	if c.USD != 4 {
+		t.Fatalf("%+v", c)
+	}
+	m.read(&c, []byte(`{"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"category":"cyber"}},"usage":{"output_tokens":0}}`), time.Now())
+	if c.USD != 0 || c.Finish != Refused || c.Error != "refused: cyber" {
+		t.Fatalf("%+v", c)
 	}
 }

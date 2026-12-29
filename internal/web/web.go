@@ -293,6 +293,6 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 	sort.Slice(done, func(i, j int) bool { return done[i].At > done[j].At })
 	return json.Marshal(map[string]any{
 		"now": time.Now().UnixMilli(), "suite": suite, "suites": slices.Sorted(maps.Keys(suites)), "tasks": len(tasks),
-		"limit": results.DefaultLimits.Tokens, "models": models, "live": live, "recent": done[:min(len(done), 15)],
+		"models": models, "live": live, "recent": done[:min(len(done), 15)],
 	})
 }

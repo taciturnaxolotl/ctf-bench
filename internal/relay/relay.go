@@ -83,7 +83,11 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	switch req.Method + " " + req.URL.Path {
 	case "POST /submit":
 		r.submit(w, req)
-	case "POST /v1/chat/completions":
+	case "POST /v1/chat/completions", "POST /v1/messages":
+		if r.model.Anthropic != (req.URL.Path == "/v1/messages") {
+			http.NotFound(w, req)
+			return
+		}
 		r.chat(w, req)
 	case "GET /v1/models":
 		_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": []any{map[string]any{"id": r.model.ID, "object": "model"}}})
@@ -151,7 +155,7 @@ func (r *Relay) chat(w http.ResponseWriter, req *http.Request) {
 	body["model"], _ = json.Marshal(r.model.ID)
 	var stream bool
 	_ = json.Unmarshal(body["stream"], &stream)
-	if stream {
+	if stream && !r.model.Anthropic {
 		body["stream_options"] = json.RawMessage(`{"include_usage":true}`)
 	}
 	var most int
@@ -178,7 +182,7 @@ func (r *Relay) chat(w http.ResponseWriter, req *http.Request) {
 	r.mu.Unlock()
 	r.change()
 
-	resp, start, err := r.send(req.Context(), data, len(msgs))
+	resp, start, err := r.send(req.Context(), data, len(msgs), req.Header.Get("Anthropic-Beta"))
 	if err != nil {
 		if req.Context().Err() != nil {
 			return
@@ -193,6 +197,10 @@ func (r *Relay) chat(w http.ResponseWriter, req *http.Request) {
 	}
 	defer resp.Body.Close()
 	c := results.Call{At: start.UnixMilli(), Messages: len(msgs)}
+	read := read
+	if r.model.Anthropic {
+		read = (&messages{price: r.model.Price}).read
+	}
 	defer func() {
 		if to := results.Routed(resp.Header); to != "" {
 			c.Served = to
@@ -239,11 +247,11 @@ func (r *Relay) chat(w http.ResponseWriter, req *http.Request) {
 }
 
 // send posts the request, retrying failures that come before any output.
-func (r *Relay) send(ctx context.Context, data []byte, msgs int) (*http.Response, time.Time, error) {
+func (r *Relay) send(ctx context.Context, data []byte, msgs int, beta string) (*http.Response, time.Time, error) {
 	var last error
 	for n := range 10 {
 		start := time.Now()
-		resp, err := r.model.Post(ctx, data)
+		resp, err := r.model.Post(ctx, data, beta)
 		if err == nil && resp.StatusCode/100 == 2 {
 			return resp, start, nil
 		}
