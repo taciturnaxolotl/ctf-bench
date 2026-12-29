@@ -17,6 +17,10 @@ id = "the-id-your-server-uses"
 context = 65536
 jobs = 1 # how many jobs do you want running concurrently?
 
+# ctf-bench can also start the server itself and stop it afterwards. models at the same address take turns,
+# even if you start runs from different terminals
+# serve = "splash serve --model OWNER/REPO --language-only --port 1234 --no-webui"
+
 # Optionally you can set effort = "high" or cap = 5 (you can change the values ofc)
 
 # claude goes over its own api and doesnt send costs so it needs prices (dollars per million tokens)

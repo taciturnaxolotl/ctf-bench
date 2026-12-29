@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -25,6 +26,7 @@ import (
 	"github.com/taciturnaxolotl/ctf-bench/internal/provider"
 	"github.com/taciturnaxolotl/ctf-bench/internal/results"
 	"github.com/taciturnaxolotl/ctf-bench/internal/sandbox"
+	"github.com/taciturnaxolotl/ctf-bench/internal/server"
 	"github.com/taciturnaxolotl/ctf-bench/internal/suite"
 	"github.com/taciturnaxolotl/ctf-bench/internal/web"
 )
@@ -227,10 +229,15 @@ func run(ctx context.Context, o options, labels []string) error {
 	type turn struct {
 		workers int
 		jobs    []job
+		model   *provider.Model // Set if the turn needs its server started.
+	}
+	type line struct {
+		*results.Lane
+		turns []*turn
 	}
 	version := map[string]string{}
-	var lanes [][]*turn // Lanes run side by side; turns in a lane, in order.
-	shared, own := map[string]*turn{}, map[string]int{}
+	var lanes []*line // Lanes run side by side; turns in a lane, in order.
+	byKey := map[string]*line{}
 	for _, label := range labels {
 		by, _, err := options{dir: o.dir}.load([]string{label})
 		if err != nil {
@@ -273,25 +280,55 @@ func run(ctx context.Context, o options, labels []string) error {
 			return fmt.Errorf("%s: %d attempts were played differently (%s). Add -replay to replace them, or use a new name in models.toml", label, changed, why)
 		}
 		fmt.Printf("%s: %d of %d attempts to play\n", label, len(todo), len(tasks)*o.attempts)
-		// Attempts at one provider share a pool if it says how many it takes.
-		// Otherwise each model is a turn of its own.
-		if n := conf.Providers[m.Provider].Jobs; n > 0 {
-			if shared[m.Provider] == nil {
-				shared[m.Provider] = &turn{workers: n}
-				lanes = append(lanes, []*turn{shared[m.Provider]})
-			}
-			t := shared[m.Provider]
-			t.jobs = append(t.jobs, todo...)
+		if len(todo) == 0 {
 			continue
 		}
-		t := &turn{workers: cmp.Or(m.Jobs, o.jobs), jobs: todo}
-		if at, ok := own[m.Provider]; ok {
-			lanes[at] = append(lanes[at], t)
-		} else {
-			own[m.Provider] = len(lanes)
-			lanes = append(lanes, []*turn{t})
+		// Attempts at one provider share a pool if it says how many it takes.
+		// Otherwise each model is a turn of its own, and models whose server we
+		// start take turns with everything else at that address.
+		pool := conf.Providers[m.Provider].Jobs
+		key, workers := "provider "+m.Provider, cmp.Or(m.Jobs, pool, o.jobs)
+		if m.Serve != "" {
+			key, pool = m.URL(), 0
+		} else if pool > 0 {
+			workers = pool
 		}
+		l := byKey[key]
+		if l == nil {
+			l = &line{Lane: &results.Lane{Workers: workers, Waiting: map[string]int{}}}
+			if m.Serve != "" {
+				l.Key = key
+			}
+			byKey[key] = l
+			lanes = append(lanes, l)
+		}
+		l.Waiting[label] += len(todo)
+		if pool > 0 && len(l.turns) > 0 {
+			l.turns[0].jobs = append(l.turns[0].jobs, todo...)
+			continue
+		}
+		t := &turn{workers: workers, jobs: todo}
+		if m.Serve != "" {
+			t.model = m
+		}
+		l.turns = append(l.turns, t)
 	}
+	var mu sync.Mutex
+	queue := results.Queue{PID: os.Getpid()}
+	for _, l := range lanes {
+		queue.Lanes = append(queue.Lanes, l.Lane)
+	}
+	queuePath := results.QueuePath(o.dir, queue.PID)
+	defer func() { _ = os.Remove(queuePath) }()
+	started := func(l *results.Lane, label string, n int) {
+		mu.Lock()
+		defer mu.Unlock()
+		if l != nil {
+			l.Waiting[label] -= n
+		}
+		_ = results.Save(queuePath, queue)
+	}
+	started(nil, "", 0)
 	play := func(j job) {
 		if ctx.Err() != nil {
 			return
@@ -318,10 +355,32 @@ func run(ctx context.Context, o options, labels []string) error {
 		fmt.Printf("%-24s %-8s %-26s %-8s %3d turns %7d tok %5ds $%.2f  %.80s\n", j.label, j.suite, j.task.Name, a.Status, a.Turns, a.Output, a.Secs-a.WaitSecs, a.USD, a.Why)
 	}
 	var wg sync.WaitGroup
-	for _, lane := range lanes {
+	for _, l := range lanes {
 		wg.Go(func() {
-			for _, t := range lane {
-				each(t.jobs, t.workers, play)
+			var srv *server.Turn
+			for _, t := range l.turns {
+				if t.model != nil {
+					var err error
+					if srv == nil {
+						if srv, err = server.Take(ctx, filepath.Join(o.dir, ".servers"), t.model.URL(), func(s string) { fmt.Println(s) }); err == nil {
+							defer srv.Close()
+						}
+					}
+					if err == nil {
+						err = srv.Serve(ctx, t.model.Serve, filepath.Join(o.dir, ".servers", t.model.Label+".log"), 20*time.Minute, t.model.Alive)
+					}
+					if err != nil {
+						if ctx.Err() == nil {
+							fmt.Printf("%s: skipped, %v\n", t.model.Label, err)
+						}
+						started(l.Lane, t.model.Label, len(t.jobs))
+						continue
+					}
+				}
+				each(t.jobs, t.workers, func(j job) {
+					started(l.Lane, j.label, 1)
+					play(j)
+				})
 			}
 		})
 	}

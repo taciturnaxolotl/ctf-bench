@@ -53,7 +53,7 @@ func crush(path string) ([]Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	rows, err := db.Query("SELECT role, parts FROM messages ORDER BY created_at, rowid")
 	if err != nil {
 		return nil, err

@@ -31,7 +31,7 @@ func TestCrush(t *testing.T) {
 		('assistant', '[{"type":"text","data":{"text":"done"}}]', 3)`); err != nil {
 		t.Fatal(err)
 	}
-	db.Close()
+	_ = db.Close()
 	if got, err := Read(base); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v %v", got, err)
 	}

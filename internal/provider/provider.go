@@ -48,6 +48,9 @@ type Config struct {
 		Context  int     `toml:"context"`
 		// Agent is "crush", the default, or "claude" for the real Claude Code.
 		Agent string `toml:"agent"`
+		// Serve is a shell command that runs the model's server. With it, the
+		// server is up only while the model plays.
+		Serve string `toml:"serve"`
 		// Price is for providers that do not send a cost with each reply.
 		Price Price `toml:"price"`
 	} `toml:"models"`
@@ -75,6 +78,7 @@ type Model struct {
 	Claude                      bool // Played by Claude Code instead of Crush.
 	Login                       bool // The key is a Claude Code login from `claude setup-token`.
 	Price                       Price
+	Serve                       string
 	url                         string
 	auth                        func(context.Context, *http.Request) error
 	cap                         float64
@@ -132,7 +136,7 @@ func New(c Config, label string, spent float64) (*Model, error) {
 	}
 	return &Model{
 		Label: label, ID: m.ID, Provider: m.Provider, Effort: m.Effort, Jobs: m.Jobs, Context: m.Context,
-		url: p.URL, auth: auth, cap: m.Cap, spent: spent, Anthropic: p.API == "anthropic", Claude: m.Agent == "claude", Login: p.Auth == "claude-login", Price: m.Price,
+		url: p.URL, auth: auth, cap: m.Cap, spent: spent, Anthropic: p.API == "anthropic", Claude: m.Agent == "claude", Login: p.Auth == "claude-login", Price: m.Price, Serve: m.Serve,
 	}, nil
 }
 
@@ -166,6 +170,9 @@ func (m *Model) Post(ctx context.Context, body []byte, from *http.Request) (*htt
 	}
 	return http.DefaultClient.Do(req)
 }
+
+// URL is where the model's requests go.
+func (m *Model) URL() string { return m.url }
 
 // Agent is the program in bin/ that plays this model.
 func (m *Model) Agent() string {

@@ -20,7 +20,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/taciturnaxolotl/ctf-bench/internal/results"
@@ -88,7 +87,7 @@ func (s *server) live() []results.Live {
 	for _, p := range paths {
 		data, err := os.ReadFile(p)
 		var l results.Live
-		if err != nil || json.Unmarshal(data, &l) != nil || l.PID <= 0 || syscall.Kill(l.PID, 0) != nil {
+		if err != nil || json.Unmarshal(data, &l) != nil || !results.Alive(l.PID) {
 			continue
 		}
 		all = append(all, l)
@@ -203,7 +202,7 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 // fingerprint changes when any result or live file does.
 func (s *server) fingerprint() string {
 	h := fnv.New64a()
-	for _, glob := range []string{"*/*/*.json", ".live/*.json"} {
+	for _, glob := range []string{"*/*/*.json", ".live/*.json", ".queue/*.json"} {
 		paths, _ := filepath.Glob(filepath.Join(s.dir, glob))
 		for _, p := range paths {
 			if info, err := os.Stat(p); err == nil {
@@ -364,7 +363,38 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 	})
 	models = together(models)
 	sort.Slice(done, func(i, j int) bool { return done[i].At > done[j].At })
+	// What is waiting, over every suite: a run does not split by suite.
+	total, count := map[string]float64{}, map[string]float64{}
+	for _, a := range all {
+		if a.Status != results.Infra {
+			for _, k := range []string{a.Label, ""} {
+				total[k] += float64(a.Secs - a.WaitSecs)
+				count[k]++
+			}
+		}
+	}
+	running := map[string]int{}
+	for _, l := range s.live() {
+		running[l.Label]++
+	}
+	queues, waiting := results.Queues(s.dir), map[string]int{}
+	for _, q := range queues {
+		for _, l := range q.Lanes {
+			for label, n := range l.Waiting {
+				if n > 0 {
+					waiting[label] += n
+				}
+			}
+		}
+	}
+	left := results.Left(queues, running, func(l string) float64 {
+		if count[l] < 3 { // Too few to go by.
+			l = ""
+		}
+		return total[l] / max(1, count[l])
+	})
 	return json.Marshal(map[string]any{
+		"waiting": waiting, "left": left,
 		"now": time.Now().UnixMilli(), "suite": suite, "suites": slices.Sorted(maps.Keys(suites)), "tasks": len(tasks),
 		"models": models, "live": live, "recent": done[:min(len(done), 15)],
 	})

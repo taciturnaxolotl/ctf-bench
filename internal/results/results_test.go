@@ -83,3 +83,13 @@ func TestChanged(t *testing.T) {
 		t.Error("missed a new effort")
 	}
 }
+
+func TestLeftAddsLanesThatShareAServerAndNotOthers(t *testing.T) {
+	q := []Queue{
+		{Lanes: []*Lane{{Key: "gpu", Workers: 2, Waiting: map[string]int{"a": 4}}, {Workers: 1, Waiting: map[string]int{"b": 3}}}},
+		{Lanes: []*Lane{{Key: "gpu", Workers: 1, Waiting: map[string]int{"a": 1}}}},
+	}
+	if got := Left(q, map[string]int{"a": 2}, func(string) float64 { return 10 }); got != 25+20 {
+		t.Fatal(got)
+	}
+}
