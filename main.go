@@ -288,7 +288,7 @@ func run(ctx context.Context, o options, labels []string) error {
 			return
 		}
 		a.Label, a.Suite, a.N, a.Model, a.Provider, a.Limits = j.label, j.suite, j.n, j.model.ID, j.model.Provider, o.lim
-		a.Digest, a.Image, a.Harness, a.At = digest(*j.task), image, strings.TrimSpace(string(rev))+", "+sandbox.CrushVersion(ctx), time.Now().Unix()
+		a.Digest, a.Image, a.Harness, a.At = digest(*j.task), image, strings.TrimSpace(string(rev))+", "+sandbox.AgentVersion(ctx, j.model.Agent()), time.Now().Unix()
 		if err := results.Save(path, a); err != nil {
 			fmt.Fprintln(os.Stderr, "save:", err)
 		}

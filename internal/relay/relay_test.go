@@ -153,3 +153,46 @@ func TestRefusalsAreNotBilledBeforeOutput(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+func TestClaudeCodeRequestsPassThroughUnchanged(t *testing.T) {
+	const body = `{"model": "claude",  "stream":true, "future_field":1, "system":[{"type":"text","text":"a"}], "messages":[]}`
+	var got string
+	var header http.Header
+	var query string
+	up := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		got, header, query = string(data), r.Header, r.URL.RawQuery
+	}))
+	defer up.Close()
+	t.Setenv("BENCH_TEST_LOGIN", "real")
+	conf := filepath.Join(t.TempDir(), "models.toml")
+	if err := os.WriteFile(conf, fmt.Appendf(nil, "[providers.p]\napi = \"anthropic\"\nauth = \"claude-login\"\nurl = %q\nkey_env = \"BENCH_TEST_LOGIN\"\n"+
+		"[models.m]\nprovider = \"p\"\nagent = \"claude\"\nid = \"claude\"\nprice = {input = 4, output = 20}\n[models.crush]\nprovider = \"p\"\nid = \"claude\"\nprice = {input = 4, output = 20}\n", up.URL+"/v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := provider.Load(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.New(c, "crush", 0); err == nil {
+		t.Fatal("a Claude login was accepted for Crush")
+	}
+	m, err := provider.New(c, "m", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(New(m, "flag{x}", results.Limits{Turns: 9, Tokens: 1000, Reply: 100}, func() {}, func() {}))
+	defer s.Close()
+	req, _ := http.NewRequest(http.MethodPost, s.URL+"/v1/messages?beta=true", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer placeholder")
+	req.Header.Set("Anthropic-Beta", "new")
+	req.Header.Set("Anthropic-Future", "yes")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got != body || query != "beta=true" || header.Get("Authorization") != "Bearer real" || header.Get("Anthropic-Beta") != "new" || header.Get("Anthropic-Future") != "yes" {
+		t.Fatal(got, query, header)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -44,6 +45,8 @@ type Config struct {
 		Effort   string  `toml:"effort"`
 		Jobs     int     `toml:"jobs"`
 		Context  int     `toml:"context"`
+		// Agent is "crush", the default, or "claude" for the real Claude Code.
+		Agent string `toml:"agent"`
 		// Price is for providers that do not send a cost with each reply.
 		Price Price `toml:"price"`
 	} `toml:"models"`
@@ -68,6 +71,8 @@ type Model struct {
 	Label, ID, Provider, Effort string
 	Jobs, Context               int
 	Anthropic                   bool
+	Claude                      bool // Played by Claude Code instead of Crush.
+	Login                       bool // The key is a Claude Code login from `claude setup-token`.
 	Price                       Price
 	url                         string
 	auth                        func(context.Context, *http.Request) error
@@ -87,7 +92,7 @@ func New(c Config, label string, spent float64) (*Model, error) {
 		return nil, fmt.Errorf("no provider %q in models.toml", m.Provider)
 	}
 	auth := func(_ context.Context, req *http.Request) error {
-		if key := os.Getenv(p.KeyEnv); key != "" && p.API == "anthropic" {
+		if key := os.Getenv(p.KeyEnv); key != "" && p.API == "anthropic" && p.Auth != "claude-login" {
 			req.Header.Set("X-Api-Key", key)
 		} else if key != "" {
 			req.Header.Set("Authorization", "Bearer "+key)
@@ -106,6 +111,18 @@ func New(c Config, label string, spent float64) (*Model, error) {
 	default:
 		return nil, fmt.Errorf("provider %s: unknown api %q", m.Provider, p.API)
 	}
+	switch m.Agent {
+	case "", "crush":
+		if p.Auth == "claude-login" {
+			return nil, fmt.Errorf("%s: a Claude login only works with agent = \"claude\"", label)
+		}
+	case "claude":
+		if p.API != "anthropic" {
+			return nil, fmt.Errorf("%s: Claude Code needs a provider with api = \"anthropic\"", label)
+		}
+	default:
+		return nil, fmt.Errorf("%s: unknown agent %q", label, m.Agent)
+	}
 	if p.KeyEnv != "" && os.Getenv(p.KeyEnv) == "" {
 		return nil, fmt.Errorf("%s needs %s to be set", label, p.KeyEnv)
 	}
@@ -114,32 +131,47 @@ func New(c Config, label string, spent float64) (*Model, error) {
 	}
 	return &Model{
 		Label: label, ID: m.ID, Provider: m.Provider, Effort: m.Effort, Jobs: m.Jobs, Context: m.Context,
-		url: p.URL, auth: auth, cap: m.Cap, spent: spent, Anthropic: p.API == "anthropic", Price: m.Price,
+		url: p.URL, auth: auth, cap: m.Cap, spent: spent, Anthropic: p.API == "anthropic", Claude: m.Agent == "claude", Login: p.Auth == "claude-login", Price: m.Price,
 	}, nil
 }
 
-// Post sends a raw model request with the provider's credentials. beta is the
-// agent's Anthropic-Beta header, if any.
-func (m *Model) Post(ctx context.Context, body []byte, beta string) (*http.Response, error) {
+// Post sends a raw model request with the provider's credentials. from is the
+// agent's own request: its headers and query go to Anthropic as they are, apart
+// from the credential.
+func (m *Model) Post(ctx context.Context, body []byte, from *http.Request) (*http.Response, error) {
 	path := "/chat/completions"
 	if m.Anthropic {
 		path = "/messages"
+		if from != nil && from.URL.RawQuery != "" {
+			path += "?" + from.URL.RawQuery
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.url+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
 	if m.Anthropic {
 		req.Header.Set("Anthropic-Version", "2023-06-01")
-		if beta != "" {
-			req.Header.Set("Anthropic-Beta", beta)
+		if from != nil {
+			maps.Copy(req.Header, from.Header)
+		}
+		for _, h := range []string{"Authorization", "X-Api-Key", "Accept-Encoding", "Connection", "Content-Length"} {
+			req.Header.Del(h)
 		}
 	}
+	req.Header.Set("Content-Type", "application/json")
 	if err := m.auth(ctx, req); err != nil {
 		return nil, err
 	}
 	return http.DefaultClient.Do(req)
+}
+
+// Agent is the program in bin/ that plays this model.
+func (m *Model) Agent() string {
+	if m.Claude {
+		return "claude"
+	}
+	return "crush"
 }
 
 // Spend records a cost.
@@ -167,7 +199,7 @@ func (m *Model) Alive(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	resp, err := m.Post(ctx, body, "")
+	resp, err := m.Post(ctx, body, nil)
 	if err != nil {
 		return false
 	}

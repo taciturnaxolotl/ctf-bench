@@ -33,3 +33,20 @@ effort = "medium"
 context = 1000000
 cap = 15
 price = { input = 4, output = 20, cache_read = 0.2, cache_write = 5 }
+
+# the real claude code instead of crush, signed in with your own plan. run ./setup.sh claude first, then
+# `claude setup-token` and put what it prints in CLAUDE_CODE_OAUTH_TOKEN. dont compare these scores to crush ones
+[providers.claude-plan]
+url = "https://api.anthropic.com/v1"
+api = "anthropic"
+auth = "claude-login"
+key_env = "CLAUDE_CODE_OAUTH_TOKEN"
+jobs = 2
+
+[models."claude-code-opus-5.6"]
+provider = "claude-plan"
+agent = "claude"
+id = "claude-opus-5-6"
+effort = "medium"
+cap = 15
+price = { input = 4, output = 20, cache_read = 0.2, cache_write = 5 }

@@ -75,20 +75,22 @@ func ImageID(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// CrushVersion identifies the Crush build in bin/, which changes separately
+var versions sync.Map
+
+// AgentVersion identifies an agent's build in bin/, which changes separately
 // from this program.
-var CrushVersion = func() func(context.Context) string {
-	var once sync.Once
-	var v string
-	return func(ctx context.Context) string {
-		once.Do(func() {
-			bin, _ := filepath.Abs("bin")
-			out, _, _ := docker(ctx, nil, "run", "--rm", "--network", "none", "-v", bin+":/opt/bench:ro", Image, "/opt/bench/crush", "--version")
-			v = strings.TrimSpace(string(out))
-		})
-		return v
+func AgentVersion(ctx context.Context, agent string) string {
+	if v, ok := versions.Load(agent); ok {
+		return v.(string)
 	}
-}()
+	bin, _ := filepath.Abs("bin")
+	out, code, err := docker(ctx, nil, "run", "--rm", "--network", "none", "-v", bin+":/opt/bench:ro", Image, "/opt/bench/"+agent, "--version")
+	v := strings.TrimSpace(string(out))
+	if err == nil && code == 0 {
+		versions.Store(agent, v)
+	}
+	return v
+}
 
 // Start creates the container, copies the files in and starts the services.
 func Start(ctx context.Context, t *Task) (_ *Box, err error) {

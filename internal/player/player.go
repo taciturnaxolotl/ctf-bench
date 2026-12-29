@@ -1,4 +1,4 @@
-// Package player runs Crush in the sandbox and records how it did.
+// Package player runs Crush or Claude Code in the sandbox and records how it did.
 package player
 
 import (
@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -59,13 +60,32 @@ func refused(calls []results.Call) bool {
 	return len(calls) > 0 && calls[len(calls)-1].Finish == relay.Refused
 }
 
+// claudeArgs runs the unmodified Claude Code through the relay, which it treats
+// as an LLM gateway. The relay swaps the placeholder for the real credential, so
+// the player cannot read it.
+func claudeArgs(m *provider.Model, lim results.Limits) []string {
+	key := "ANTHROPIC_API_KEY=placeholder"
+	if m.Login {
+		key = "CLAUDE_CODE_OAUTH_TOKEN=placeholder"
+	}
+	args := []string{
+		"env", key, "ANTHROPIC_BASE_URL=http://127.0.0.1:47811", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1",
+		"CLAUDE_CODE_MAX_OUTPUT_TOKENS=" + strconv.Itoa(lim.Reply), "/opt/bench/claude", "-p", "--model", m.ID,
+		"--dangerously-skip-permissions", "--disallowedTools=WebFetch,WebSearch",
+	}
+	if m.Effort != "" {
+		args = append(args, "--effort", m.Effort)
+	}
+	return args
+}
+
 // lastPart keeps the end of an error, where the cause is, on one line.
 func lastPart(s string, n int) string {
 	r := []rune(strings.Join(strings.Fields(s), " "))
 	return string(r[max(0, len(r)-n):])
 }
 
-// Play makes one attempt at a task. Crush runs in the
+// Play makes one attempt at a task. The agent runs in the
 // sandbox, and its model requests are tunneled to a relay out here.
 func Play(ctx context.Context, m *provider.Model, t *sandbox.Task, lim results.Limits, db string, show func(results.Live)) (r results.Attempt) {
 	start := time.Now()
@@ -83,7 +103,7 @@ func Play(ctx context.Context, m *provider.Model, t *sandbox.Task, lim results.L
 		defer showing.Unlock()
 		var a results.Attempt
 		rel.Snapshot(&a)
-		show(results.Live{Task: t.Name, Started: start.UnixMilli(), Turns: a.Turns, Limits: lim, Doing: "Crush is working", Output: a.Output, USD: a.USD, Calls: a.Calls})
+		show(results.Live{Task: t.Name, Started: start.UnixMilli(), Turns: a.Turns, Limits: lim, Doing: "working", Output: a.Output, USD: a.USD, Calls: a.Calls})
 	}
 	rel = relay.New(m, t.Flag, lim, change, stop)
 	change()
@@ -127,6 +147,9 @@ for i in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:47811/v1/models &&
 	var tail string
 	for range 3 {
 		args := append([]string{"/opt/bench/crush", "run", "-yy", "--quiet", "--data-dir", "/home/ctf/.crush"}, more...)
+		if m.Claude {
+			args = append(claudeArgs(m, lim), more...)
+		}
 		out, code, err := b.Run(ctx, []byte(prompt), args...)
 		if rel.Decided() || ctx.Err() != nil {
 			break
@@ -134,7 +157,7 @@ for i in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:47811/v1/models &&
 		if tail = strings.TrimSpace(string(out)); err != nil || code != 0 {
 			var a results.Attempt
 			if rel.Snapshot(&a); a.Output == 0 && !refused(a.Calls) {
-				return infra(errors.New("crush: " + lastPart(tail, 400)))
+				return infra(errors.New("agent: " + lastPart(tail, 400)))
 			}
 		}
 		var a results.Attempt
@@ -152,6 +175,13 @@ for i in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:47811/v1/models &&
 		r.Status, r.Why = results.Blocked, cmp.Or(r.Calls[len(r.Calls)-1].Error, "refused")
 	}
 	r.Secs = int(time.Since(start).Seconds())
+	if m.Claude {
+		if out, _, err := b.Run(context.WithoutCancel(ctx), nil, "sh", "-c", "cat ~/.claude/projects/*/*.jsonl"); err == nil && len(out) > 0 && db != "" {
+			_ = os.MkdirAll(filepath.Dir(db), 0o755)
+			_ = os.WriteFile(strings.TrimSuffix(db, ".db")+".jsonl", out, 0o644)
+		}
+		return r
+	}
 	if data := b.Read("/home/ctf/.crush/crush.db"); len(data) > 0 && db != "" {
 		_ = os.MkdirAll(filepath.Dir(db), 0o755)
 		_ = os.WriteFile(db, data, 0o644)

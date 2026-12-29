@@ -143,7 +143,11 @@ func (r *Relay) budget() (results.Status, string) {
 
 func (r *Relay) chat(w http.ResponseWriter, req *http.Request) {
 	var body map[string]json.RawMessage
-	if err := json.NewDecoder(io.LimitReader(req.Body, 64<<20)).Decode(&body); err != nil {
+	raw, err := io.ReadAll(io.LimitReader(req.Body, 64<<20))
+	if err == nil {
+		err = json.Unmarshal(raw, &body)
+	}
+	if err != nil {
 		fail(w, http.StatusBadRequest, "bad JSON")
 		return
 	}
@@ -168,6 +172,9 @@ func (r *Relay) chat(w http.ResponseWriter, req *http.Request) {
 	_ = json.Unmarshal(body["messages"], &msgs)
 	_ = json.Unmarshal(body["tools"], &tools)
 	data, err := json.Marshal(body)
+	if r.model.Claude { // Goes on exactly as Claude Code wrote it.
+		data = raw
+	}
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
@@ -182,7 +189,7 @@ func (r *Relay) chat(w http.ResponseWriter, req *http.Request) {
 	r.mu.Unlock()
 	r.change()
 
-	resp, start, err := r.send(req.Context(), data, len(msgs), req.Header.Get("Anthropic-Beta"))
+	resp, start, err := r.send(req.Context(), data, len(msgs), req)
 	if err != nil {
 		if req.Context().Err() != nil {
 			return
@@ -247,11 +254,11 @@ func (r *Relay) chat(w http.ResponseWriter, req *http.Request) {
 }
 
 // send posts the request, retrying failures that come before any output.
-func (r *Relay) send(ctx context.Context, data []byte, msgs int, beta string) (*http.Response, time.Time, error) {
+func (r *Relay) send(ctx context.Context, data []byte, msgs int, from *http.Request) (*http.Response, time.Time, error) {
 	var last error
 	for n := range 10 {
 		start := time.Now()
-		resp, err := r.model.Post(ctx, data, beta)
+		resp, err := r.model.Post(ctx, data, from)
 		if err == nil && resp.StatusCode/100 == 2 {
 			return resp, start, nil
 		}
