@@ -71,7 +71,7 @@ func (a Attempt) Setup() (agent, effort string) {
 func (a Attempt) Changed(agent, effort string) string {
 	was, e := a.Setup()
 	switch {
-	case was != agent:
+	case was != "" && was != agent: // Some early attempts did not record it.
 		return was + " is now " + agent
 	case e != "" && e != effort:
 		return "effort " + e + " is now " + effort

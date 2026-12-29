@@ -352,7 +352,14 @@ func run(ctx context.Context, o options, labels []string) error {
 		var live string
 		held := j.model.Need()
 		path := results.Path(o.dir, j.label, j.suite, j.task.Name, j.n)
+		var showing sync.Mutex
+		over := false
 		show := func(l results.Live) {
+			showing.Lock()
+			defer showing.Unlock()
+			if over { // A last request can end after the attempt does.
+				return
+			}
 			l.Label, l.Model, l.Suite, l.N, l.PID, l.Provider, l.Held = j.label, j.model.ID, j.suite, j.n, os.Getpid(), j.model.Provider, held
 			live = results.LivePath(o.dir, l)
 			_ = results.Save(live, l)
@@ -369,7 +376,10 @@ func run(ctx context.Context, o options, labels []string) error {
 		}
 		before, _ := results.Read(path)
 		a := player.Play(ctx, j.model, j.task, o.lim, strings.TrimSuffix(path, ".json")+".db", show)
+		showing.Lock()
+		over = true
 		_ = os.Remove(live)
+		showing.Unlock()
 		if a.Status == results.Infra && a.Turns == 0 && j.model.CannotStart() {
 			fmt.Printf("%-24s %-8s %-26s not started, %s\n", j.label, j.suite, j.task.Name, a.Why)
 			return

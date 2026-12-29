@@ -76,6 +76,9 @@ func TestChanged(t *testing.T) {
 	if d := old.Changed("2.1 (Claude Code)", "high"); d != "" {
 		t.Error("an unrecorded effort counted as a change:", d)
 	}
+	if d := (Attempt{Harness: "abc, "}).Changed("2.1", "high"); d != "" {
+		t.Error("an unrecorded version counted as a change:", d)
+	}
 	if old.Changed("2.2 (Claude Code)", "high") == "" {
 		t.Error("missed a new version")
 	}
