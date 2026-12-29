@@ -18,11 +18,13 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/taciturnaxolotl/ctf-bench/internal/results"
+	"github.com/taciturnaxolotl/ctf-bench/internal/transcript"
 )
 
 //go:embed page.html
@@ -45,6 +47,7 @@ func Serve(ctx context.Context, addr, dir string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api", s.api)
 	mux.HandleFunc("GET /events", s.events)
+	mux.HandleFunc("GET /attempt", s.attempt)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "page.html") })
 	mux.Handle("GET /fonts/", http.StripPrefix("/fonts/", http.FileServer(http.Dir("fonts")))) // Optional.
 	l, err := net.Listen("tcp", addr)
@@ -109,6 +112,7 @@ func spreadOf(xs []float64) spread {
 // played is one scored attempt.
 type played struct {
 	Task   string         `json:"task"` // suite/task
+	N      int            `json:"n"`
 	Status results.Status `json:"status"`
 	Why    string         `json:"why"`
 	Output int64          `json:"output"`
@@ -229,6 +233,35 @@ func agent(harness string) string {
 	return "crush"
 }
 
+// attempt is one result and its session. Names are checked against the index,
+// so a request cannot reach other files.
+func (s *server) attempt(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	all, err := s.store.All()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	i := slices.IndexFunc(all, func(a results.Attempt) bool {
+		return a.Label == q.Get("model") && a.Suite+"/"+a.Task == q.Get("task") && strconv.Itoa(a.N) == q.Get("n")
+	})
+	if i < 0 {
+		http.NotFound(w, r)
+		return
+	}
+	a := all[i]
+	steps, err := transcript.Read(strings.TrimSuffix(results.Path(s.dir, a.Label, a.Suite, a.Task, a.N), ".json"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	a.Agent, a.Effort = a.Setup()
+	a.Calls = nil
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{"attempt": a, "steps": steps})
+}
+
 // together moves the same model in another harness up beside its best placed
 // entry, and keeps the order otherwise.
 func together(models []*model) []*model {
@@ -265,7 +298,7 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 	type recent struct {
 		Label, Suite, Task, Why string
 		Status                  results.Status
-		Turns, Secs             int
+		Turns, Secs, N          int
 		Output                  int64
 		USD                     float64
 		At                      int64
@@ -292,9 +325,9 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 			m.Rerun++
 		} else {
 			tasks[a.Suite+"/"+a.Task] = true
-			m.Played = append(m.Played, played{a.Suite + "/" + a.Task, a.Status, a.Why, a.Output, secs, a.USD})
+			m.Played = append(m.Played, played{a.Suite + "/" + a.Task, a.N, a.Status, a.Why, a.Output, secs, a.USD})
 		}
-		done = append(done, recent{a.Label, a.Suite, a.Task, a.Why, a.Status, a.Turns, secs, a.Output, a.USD, a.At})
+		done = append(done, recent{a.Label, a.Suite, a.Task, a.Why, a.Status, a.Turns, secs, a.N, a.Output, a.USD, a.At})
 	}
 	live := []results.Live{}
 	for _, l := range s.live() {
