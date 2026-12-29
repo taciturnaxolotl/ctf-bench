@@ -1,6 +1,6 @@
-# ctf-bench
-
-![the live page](.github/images/live.webp)
+<p align="center">
+    <img src=".github/images/title.svg" alt="ctf-bench title graphic" />
+</p>
 
 I wanted to know which models are actually any good at hands-on security work, both on Hyper and on my own laptop. So this gives each one a shell in a sealed container, a challenge with a hidden flag and a budget, and then keeps score :) It can play through [Crush](https://github.com/charmbracelet/crush) or through a tiny built-in agent loop, and it logs the speed, tokens and cost of every request along the way.
 
