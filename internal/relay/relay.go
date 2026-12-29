@@ -28,6 +28,8 @@ type Relay struct {
 	lim    results.Limits
 	change func()
 	stop   context.CancelFunc
+	// Spend records what each request cost.
+	Spend func(usd float64)
 
 	mu     sync.Mutex
 	status results.Status
@@ -41,7 +43,7 @@ type Relay struct {
 
 // New starts an attempt. stop is called once the outcome is decided.
 func New(m *provider.Model, flag string, lim results.Limits, change func(), stop context.CancelFunc) *Relay {
-	return &Relay{model: m, flag: strings.TrimSpace(flag), lim: lim, change: change, stop: stop}
+	return &Relay{model: m, flag: strings.TrimSpace(flag), lim: lim, change: change, stop: stop, Spend: m.Spend}
 }
 
 // Snapshot fills in what the relay knows about the attempt.
@@ -64,6 +66,30 @@ func (r *Relay) Decided() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.status != ""
+}
+
+// Watch ends the attempt once it has run for the time limit, not counting time
+// spent waiting to retry.
+func (r *Relay) Watch(ctx context.Context, start time.Time, every time.Duration) {
+	if r.lim.Minutes == 0 {
+		return
+	}
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		r.mu.Lock()
+		ran := time.Since(start) - r.waited
+		r.mu.Unlock()
+		if ran >= time.Duration(r.lim.Minutes)*time.Minute {
+			r.decide(results.Failed, "time limit")
+			return
+		}
+	}
 }
 
 // decide records the first outcome and ignores later ones.
@@ -217,7 +243,7 @@ func (r *Relay) chat(w http.ResponseWriter, req *http.Request) {
 		r.calls = append(r.calls, c)
 		r.lastAt = time.Now()
 		r.mu.Unlock()
-		r.model.Spend(c.USD)
+		r.Spend(c.USD)
 		r.change()
 	}()
 	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))

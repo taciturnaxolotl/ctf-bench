@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // Routed names the model a Prism request really went to, which Hyper reports
@@ -39,16 +40,50 @@ type Limits struct {
 	Turns  int `json:"turns"`
 	Tokens int `json:"tokens"`
 	Reply  int `json:"reply"`
+	// Minutes leaves out time spent waiting to retry. Zero means no limit.
+	Minutes int `json:"minutes,omitempty"`
 }
 
 // DefaultLimits is the budget unless flags change it.
-var DefaultLimits = Limits{Turns: 120, Tokens: 200000, Reply: 64000}
+var DefaultLimits = Limits{Turns: 120, Tokens: 200000, Reply: 64000, Minutes: 60}
+
+// Under reports whether an attempt counts under these limits. One played
+// without a time limit does if the limit would not have changed how it ended.
+func (a Attempt) Under(lim Limits) bool {
+	if a.Limits.Minutes == 0 && lim.Minutes > 0 && (a.Status != Solved || a.Secs-a.WaitSecs <= 60*lim.Minutes) {
+		a.Limits.Minutes = lim.Minutes
+	}
+	return a.Limits == lim
+}
+
+// Setup describes the program and effort behind an attempt. Effort is empty
+// for attempts saved before it was recorded.
+func (a Attempt) Setup() (agent, effort string) {
+	agent = a.Agent
+	if _, old, ok := strings.Cut(a.Harness, ", "); agent == "" && ok {
+		agent = old
+	}
+	return agent, a.Effort
+}
+
+// Changed says how a new attempt's setup would differ from this one, or
+// nothing if the two can share a name.
+func (a Attempt) Changed(agent, effort string) string {
+	was, e := a.Setup()
+	switch {
+	case was != agent:
+		return was + " is now " + agent
+	case e != "" && e != effort:
+		return "effort " + e + " is now " + effort
+	}
+	return ""
+}
 
 // Under keeps the attempts played with the given limits. Scores from
 // different budgets are not comparable, so they are never mixed.
 func Under(all []Attempt, lim Limits) (keep []Attempt, dropped int) {
 	for _, a := range all {
-		if a.Limits == lim {
+		if a.Under(lim) {
 			keep = append(keep, a)
 		}
 	}
@@ -106,6 +141,9 @@ type Attempt struct {
 	Digest    string  `json:"digest"`
 	Image     string  `json:"image"`
 	Harness   string  `json:"harness"`
+	Agent     string  `json:"agent"`                // The version of the program that played.
+	Effort    string  `json:"effort"`               // "default" if models.toml sets none.
+	Wasted    float64 `json:"wasted_usd,omitempty"` // Spent on plays this one replaced.
 	At        int64   `json:"at"`
 	Calls     []Call  `json:"calls"`
 }

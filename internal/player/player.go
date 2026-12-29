@@ -102,6 +102,11 @@ func Play(ctx context.Context, m *provider.Model, t *sandbox.Task, lim results.L
 		r.Status, r.Why, r.Secs = results.Infra, err.Error(), int(time.Since(start).Seconds())
 		return r
 	}
+	tab, err := m.Open()
+	if err != nil {
+		return infra(err)
+	}
+	defer tab.Close()
 	var rel *relay.Relay
 	var showing sync.Mutex
 	change := func() {
@@ -112,7 +117,9 @@ func Play(ctx context.Context, m *provider.Model, t *sandbox.Task, lim results.L
 		show(results.Live{Agent: m.Agent(), Task: t.Name, Started: start.UnixMilli(), Turns: a.Turns, Limits: lim, Doing: "working", Output: a.Output, USD: a.USD, Calls: a.Calls})
 	}
 	rel = relay.New(m, t.Flag, lim, change, stop)
+	rel.Spend = tab.Spend
 	change()
+	go rel.Watch(ctx, start, 5*time.Second)
 
 	b, err := sandbox.Start(ctx, t)
 	if err != nil {

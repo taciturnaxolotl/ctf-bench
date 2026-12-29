@@ -113,7 +113,7 @@ func Start(ctx context.Context, t *Task) (_ *Box, err error) {
 		}
 	}()
 	if _, err = must(ctx, "start", nil, "run", "-d", "--rm", "--name", b.name, "--network", "none", "--memory", "2g",
-		"--pids-limit", "300", "-u", "0", "-v", bin+":/opt/bench:ro", image, "sleep", "10800"); err != nil {
+		"--pids-limit", "300", "-u", "0", "-v", bin+":/opt/bench:ro", image, "sleep", "43200"); err != nil {
 		return nil, err
 	}
 	if _, err = must(ctx, "prepare", nil, "exec", "-u", "0", b.name, "sh", "-c", "mkdir -p /srv && chmod 700 /srv && chown ctf /work"); err != nil {

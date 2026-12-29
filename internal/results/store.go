@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS attempts (
 	status TEXT NOT NULL, why TEXT NOT NULL, turns INTEGER NOT NULL, wrong INTEGER NOT NULL,
 	secs INTEGER NOT NULL, wait_secs INTEGER NOT NULL,
 	output INTEGER NOT NULL, reasoning INTEGER NOT NULL, prompt INTEGER NOT NULL, cached INTEGER NOT NULL, usd REAL NOT NULL,
-	limits TEXT NOT NULL, digest TEXT NOT NULL, image TEXT NOT NULL, harness TEXT NOT NULL, at INTEGER NOT NULL
+	limits TEXT NOT NULL, digest TEXT NOT NULL, image TEXT NOT NULL, harness TEXT NOT NULL, at INTEGER NOT NULL,
+	agent TEXT NOT NULL, effort TEXT NOT NULL, wasted REAL NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS attempts_label ON attempts(label, suite, task);
 CREATE TABLE IF NOT EXISTS calls (
@@ -51,7 +52,7 @@ func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "bench.db")+"?_pragma=journal_mode(wal)&_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_txlock=immediate")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "index-v2.db")+"?_pragma=journal_mode(wal)&_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
@@ -139,8 +140,8 @@ func (s *Store) put(path string, mtime int64, a Attempt) error {
 	if err != nil {
 		return err
 	}
-	res, err := tx.Exec("INSERT INTO attempts VALUES (NULL"+strings.Repeat(",?", 25)+")", path, mtime, a.Label, a.Provider, a.Model, a.Suite, a.Task, a.Cat, a.N,
-		a.Status, a.Why, a.Turns, a.Wrong, a.Secs, a.WaitSecs, a.Output, a.Reasoning, a.Prompt, a.Cached, a.USD, string(limits), a.Digest, a.Image, a.Harness, a.At)
+	res, err := tx.Exec("INSERT INTO attempts VALUES (NULL"+strings.Repeat(",?", 28)+")", path, mtime, a.Label, a.Provider, a.Model, a.Suite, a.Task, a.Cat, a.N,
+		a.Status, a.Why, a.Turns, a.Wrong, a.Secs, a.WaitSecs, a.Output, a.Reasoning, a.Prompt, a.Cached, a.USD, string(limits), a.Digest, a.Image, a.Harness, a.At, a.Agent, a.Effort, a.Wasted)
 	if err != nil {
 		return err
 	}
@@ -160,7 +161,7 @@ func (s *Store) put(path string, mtime int64, a Attempt) error {
 // All returns every attempt with its calls.
 func (s *Store) All() ([]Attempt, error) {
 	rows, err := s.db.Query(`SELECT id, label, provider, model, suite, task, cat, attempt, status, why, turns, wrong, secs, wait_secs,
-		output, reasoning, prompt, cached, usd, limits, digest, image, harness, at FROM attempts ORDER BY at, id`)
+		output, reasoning, prompt, cached, usd, limits, digest, image, harness, at, agent, effort, wasted FROM attempts ORDER BY at, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +173,7 @@ func (s *Store) All() ([]Attempt, error) {
 		var id int64
 		var limits string
 		if err := rows.Scan(&id, &a.Label, &a.Provider, &a.Model, &a.Suite, &a.Task, &a.Cat, &a.N, &a.Status, &a.Why, &a.Turns, &a.Wrong, &a.Secs, &a.WaitSecs,
-			&a.Output, &a.Reasoning, &a.Prompt, &a.Cached, &a.USD, &limits, &a.Digest, &a.Image, &a.Harness, &a.At); err != nil {
+			&a.Output, &a.Reasoning, &a.Prompt, &a.Cached, &a.USD, &limits, &a.Digest, &a.Image, &a.Harness, &a.At, &a.Agent, &a.Effort, &a.Wasted); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(limits), &a.Limits); err != nil {

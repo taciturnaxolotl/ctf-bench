@@ -196,3 +196,19 @@ func TestClaudeCodeRequestsPassThroughUnchanged(t *testing.T) {
 		t.Fatal(got, query, header)
 	}
 }
+
+func TestWatchEndsALongAttempt(t *testing.T) {
+	r, _, stopped := setup(t, reply, results.Limits{Turns: 9, Tokens: 9, Reply: 9, Minutes: 1})
+	r.waited = 2 * time.Minute
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	r.Watch(ctx, time.Now().Add(-2*time.Minute), time.Millisecond)
+	if *stopped {
+		t.Fatal("waiting to retry counted against the limit")
+	}
+	r.Watch(context.Background(), time.Now().Add(-4*time.Minute), time.Millisecond)
+	var a results.Attempt
+	if r.Snapshot(&a); a.Status != results.Failed || a.Why != "time limit" || !*stopped {
+		t.Fatalf("%+v", a)
+	}
+}

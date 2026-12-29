@@ -122,6 +122,7 @@ type model struct {
 	Model   string           `json:"model"` // Shared by labels that differ only in harness.
 	Score   results.Interval `json:"score"`
 	Tasks   int              `json:"tasks"`
+	Setups  []string         `json:"setups"`  // Agent versions and efforts played with.
 	Partial bool             `json:"partial"` // Has not played every challenge others have.
 	Played  []played         `json:"played"`
 	Rerun   int              `json:"rerun"`
@@ -279,6 +280,13 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 		m.add(a.Calls)
 		groups[a.Label] = append(groups[a.Label], a)
 		m.Agent, m.Model = agent(a.Harness), a.Model
+		version, effort := a.Setup()
+		if effort != "" {
+			version += ", " + effort + " effort"
+		}
+		if a.Status != results.Infra && !slices.Contains(m.Setups, version) {
+			m.Setups = append(m.Setups, version)
+		}
 		secs := a.Secs - a.WaitSecs
 		if a.Status == results.Infra {
 			m.Rerun++

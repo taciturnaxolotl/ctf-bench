@@ -4,6 +4,7 @@ package provider
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -78,7 +79,7 @@ type Model struct {
 	auth                        func(context.Context, *http.Request) error
 	cap                         float64
 	mu                          sync.Mutex
-	spent                       float64
+	spent, held, most           float64
 }
 
 // New builds a model. spent is what earlier runs already cost.
@@ -174,11 +175,59 @@ func (m *Model) Agent() string {
 	return "crush"
 }
 
+// EffortName is the effort as saved with results.
+func (m *Model) EffortName() string { return cmp.Or(m.Effort, "default") }
+
 // Spend records a cost.
 func (m *Model) Spend(usd float64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.spent += usd
+}
+
+// Expect tells the model what an attempt has cost before.
+func (m *Model) Expect(usd float64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.most = max(m.most, usd)
+}
+
+// Tab is one attempt's share of the budget.
+type Tab struct {
+	m           *Model
+	held, spent float64
+}
+
+// Open sets aside what the dearest attempt so far cost, so that one is not
+// started only to be cut off by the cap.
+func (m *Model) Open() (*Tab, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if left := m.cap - m.spent - m.held; m.cap > 0 && (left <= 0 || left < m.most) {
+		return nil, fmt.Errorf("%w: $%.2f of $%.2f is free and an attempt can cost $%.2f", ErrCap, max(0, left), m.cap, m.most)
+	}
+	m.held += m.most
+	return &Tab{m: m, held: m.most}, nil
+}
+
+// Spend records a cost.
+func (t *Tab) Spend(usd float64) {
+	t.m.Spend(usd)
+	t.m.mu.Lock()
+	defer t.m.mu.Unlock()
+	t.spent += usd
+	use := min(t.held, usd)
+	t.held -= use
+	t.m.held -= use
+}
+
+// Close gives back what was not used.
+func (t *Tab) Close() {
+	t.m.Expect(t.spent)
+	t.m.mu.Lock()
+	defer t.m.mu.Unlock()
+	t.m.held -= t.held
+	t.held = 0
 }
 
 // OverCap reports ErrCap once the budget is gone. A zero cap means none.

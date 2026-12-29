@@ -41,6 +41,7 @@ ctf-bench serve   [-addr 127.0.0.1:8377]             live page
 type options struct {
 	suites, only, dir, addr string
 	jobs, attempts          int
+	replay                  bool
 	lim                     results.Limits
 }
 
@@ -69,6 +70,8 @@ func command(name string, args []string) error {
 	fs.IntVar(&o.lim.Turns, "turns", results.DefaultLimits.Turns, "model calls per attempt")
 	fs.IntVar(&o.lim.Tokens, "tokens", results.DefaultLimits.Tokens, "output tokens per attempt")
 	fs.IntVar(&o.lim.Reply, "reply", results.DefaultLimits.Reply, "output tokens per reply")
+	fs.IntVar(&o.lim.Minutes, "minutes", results.DefaultLimits.Minutes, "minutes per attempt, 0 for no limit")
+	fs.BoolVar(&o.replay, "replay", false, "replace attempts played with another agent version or effort")
 	_ = fs.Parse(args)
 	switch name {
 	case "image":
@@ -225,6 +228,7 @@ func run(ctx context.Context, o options, labels []string) error {
 		workers int
 		jobs    []job
 	}
+	version := map[string]string{}
 	var lanes [][]*turn // Lanes run side by side; turns in a lane, in order.
 	shared, own := map[string]*turn{}, map[string]int{}
 	for _, label := range labels {
@@ -234,22 +238,39 @@ func run(ctx context.Context, o options, labels []string) error {
 		}
 		var spent float64
 		for _, a := range by[label] {
-			spent += a.USD
+			spent += a.USD + a.Wasted
 		}
 		m, err := provider.New(conf, label, spent)
 		if err != nil {
 			return err
 		}
+		for _, a := range by[label] {
+			m.Expect(a.USD)
+		}
+		agent := m.Agent()
+		if version[agent] == "" {
+			if version[agent] = sandbox.AgentVersion(ctx, agent); version[agent] == "" {
+				return fmt.Errorf("bin/%s does not run in the sandbox", agent)
+			}
+		}
 		var todo []job
+		changed, why := 0, ""
 		for n := range o.attempts {
 			for _, j := range tasks {
 				j.n, j.label, j.model = n, label, m
 				a, err := results.Read(results.Path(o.dir, label, j.suite, j.task.Name, n))
-				if err == nil && a.Status != results.Infra && a.Digest == digest(*j.task) && a.Limits == o.lim {
-					continue
+				if err == nil && a.Status != results.Infra && a.Digest == digest(*j.task) && a.Under(o.lim) {
+					diff := a.Changed(version[agent], m.EffortName())
+					if diff == "" {
+						continue
+					}
+					changed, why = changed+1, diff
 				}
 				todo = append(todo, j)
 			}
+		}
+		if changed > 0 && !o.replay {
+			return fmt.Errorf("%s: %d attempts were played differently (%s). Add -replay to replace them, or use a new name in models.toml", label, changed, why)
 		}
 		fmt.Printf("%s: %d of %d attempts to play\n", label, len(todo), len(tasks)*o.attempts)
 		// Attempts at one provider share a pool if it says how many it takes.
@@ -282,13 +303,15 @@ func run(ctx context.Context, o options, labels []string) error {
 			live = results.LivePath(o.dir, l)
 			_ = results.Save(live, l)
 		}
+		before, _ := results.Read(path)
 		a := player.Play(ctx, j.model, j.task, o.lim, strings.TrimSuffix(path, ".json")+".db", show)
 		_ = os.Remove(live)
 		if ctx.Err() != nil {
 			return
 		}
 		a.Label, a.Suite, a.N, a.Model, a.Provider, a.Limits = j.label, j.suite, j.n, j.model.ID, j.model.Provider, o.lim
-		a.Digest, a.Image, a.Harness, a.At = digest(*j.task), image, strings.TrimSpace(string(rev))+", "+sandbox.AgentVersion(ctx, j.model.Agent()), time.Now().Unix()
+		a.Digest, a.Image, a.Harness, a.At = digest(*j.task), image, strings.TrimSpace(string(rev))+", "+version[j.model.Agent()], time.Now().Unix()
+		a.Agent, a.Effort, a.Wasted = version[j.model.Agent()], j.model.EffortName(), before.USD+before.Wasted
 		if err := results.Save(path, a); err != nil {
 			fmt.Fprintln(os.Stderr, "save:", err)
 		}

@@ -39,7 +39,7 @@ func TestRatesSkipInfraAndCountBlockedAsUnsolved(t *testing.T) {
 }
 
 func TestUnderSeparatesBudgets(t *testing.T) {
-	keep, dropped := Under([]Attempt{{Task: "a", Limits: Limits{1, 2, 3}}, {Task: "b", Limits: Limits{1, 2, 4}}}, Limits{1, 2, 3})
+	keep, dropped := Under([]Attempt{{Task: "a", Limits: Limits{Turns: 1, Tokens: 2, Reply: 3}}, {Task: "b", Limits: Limits{Turns: 1, Tokens: 2, Reply: 4}}}, Limits{Turns: 1, Tokens: 2, Reply: 3})
 	if len(keep) != 1 || keep[0].Task != "a" || dropped != 1 {
 		t.Fatal(keep, dropped)
 	}
@@ -49,5 +49,37 @@ func TestIntervalNarrowsWithMoreTasks(t *testing.T) {
 	small, big := Mean(rates(5, 10)), Mean(rates(25, 50))
 	if big.High-big.Low >= small.High-small.Low {
 		t.Fatalf("small %+v big %+v", small, big)
+	}
+}
+
+func TestUntimedAttemptsCountUnlessTheLimitWouldHaveEndedASolve(t *testing.T) {
+	lim := Limits{Turns: 1, Tokens: 2, Reply: 3, Minutes: 60}
+	untimed := Limits{Turns: 1, Tokens: 2, Reply: 3}
+	for _, c := range []struct {
+		a    Attempt
+		want bool
+	}{
+		{Attempt{Status: Solved, Secs: 3500, Limits: untimed}, true},
+		{Attempt{Status: Solved, Secs: 3700, Limits: untimed}, false},
+		{Attempt{Status: Solved, Secs: 3700, WaitSecs: 200, Limits: untimed}, true},
+		{Attempt{Status: Failed, Secs: 3700, Limits: untimed}, true},
+		{Attempt{Status: Solved, Secs: 10, Limits: Limits{Turns: 1, Tokens: 2, Reply: 3, Minutes: 30}}, false},
+	} {
+		if got := c.a.Under(lim); got != c.want {
+			t.Errorf("%+v: got %v", c.a, got)
+		}
+	}
+}
+
+func TestChanged(t *testing.T) {
+	old := Attempt{Harness: "abc, 2.1 (Claude Code)"}
+	if d := old.Changed("2.1 (Claude Code)", "high"); d != "" {
+		t.Error("an unrecorded effort counted as a change:", d)
+	}
+	if old.Changed("2.2 (Claude Code)", "high") == "" {
+		t.Error("missed a new version")
+	}
+	if (Attempt{Agent: "x", Effort: "default"}).Changed("x", "high") == "" {
+		t.Error("missed a new effort")
 	}
 }
