@@ -2,6 +2,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"hash/fnv"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -91,33 +93,48 @@ func (s *server) live() []results.Live {
 	return all
 }
 
-type point struct {
-	At    int64   `json:"at"`
-	Speed float64 `json:"speed"`
-	First int64   `json:"first"`
-	Fresh int64   `json:"fresh"` // Prompt tokens that were not cached.
+// spread is the 10th, 50th and 90th percentile.
+type spread [3]float64
+
+func spreadOf(xs []float64) spread {
+	if len(xs) == 0 {
+		return spread{}
+	}
+	slices.Sort(xs)
+	at := func(q float64) float64 { return xs[int(q*float64(len(xs)-1)+0.5)] }
+	return spread{at(0.1), at(0.5), at(0.9)}
+}
+
+// played is one scored attempt.
+type played struct {
+	Task   string         `json:"task"` // suite/task
+	Status results.Status `json:"status"`
+	Why    string         `json:"why"`
+	Output int64          `json:"output"`
+	Secs   int            `json:"secs"`
+	USD    float64        `json:"usd"`
 }
 
 type model struct {
-	Label    string             `json:"label"`
-	Score    results.Interval   `json:"score"`
-	Tasks    int                `json:"tasks"`
-	Attempts int                `json:"attempts"`
-	Solved   int                `json:"solved"`
-	Blocked  int                `json:"blocked"`
-	Rerun    int                `json:"rerun"`
-	Running  int                `json:"running"`
-	Output   int64              `json:"output"`
-	Prompt   int64              `json:"prompt"`
-	Cached   int64              `json:"cached"`
-	USD      float64            `json:"usd"`
-	Speed    float64            `json:"speed"`
-	FirstMS  int64              `json:"first_ms"`
-	WriteMS  int64              `json:"write_ms"`
-	WaitMS   int64              `json:"wait_ms"`
-	ToolMS   int64              `json:"tool_ms"`
-	Points   []point            `json:"points"`
-	Rates    map[string]float64 `json:"rates"` // Solve rate by suite/task.
+	Label   string           `json:"label"`
+	Score   results.Interval `json:"score"`
+	Tasks   int              `json:"tasks"`
+	Partial bool             `json:"partial"` // Has not played every challenge others have.
+	Played  []played         `json:"played"`
+	Rerun   int              `json:"rerun"`
+	Running int              `json:"running"`
+	Output  int64            `json:"output"`
+	Prompt  int64            `json:"prompt"`
+	Cached  int64            `json:"cached"`
+	USD     float64          `json:"usd"`
+	Speed   spread           `json:"speed"` // Tokens per second.
+	First   spread           `json:"first"` // Seconds to the first token.
+	WriteMS int64            `json:"write_ms"`
+	WaitMS  int64            `json:"wait_ms"`
+	ToolMS  int64            `json:"tool_ms"`
+	Served  map[string]int   `json:"served"` // Requests by the model that answered.
+
+	speeds, firsts []float64
 }
 
 func (m *model) add(calls []results.Call) {
@@ -127,19 +144,15 @@ func (m *model) add(calls []results.Call) {
 		if c.FirstMS == 0 || c.Finish == "" {
 			continue
 		}
-		d := c.MS - c.FirstMS
-		m.WaitMS, m.WriteMS = m.WaitMS+c.FirstMS, m.WriteMS+d
-		p := point{At: c.At, First: c.FirstMS, Fresh: max(0, c.Prompt-c.Cached), Speed: c.Speed()}
-		m.Points = append(m.Points, p)
+		m.WaitMS, m.WriteMS = m.WaitMS+c.FirstMS, m.WriteMS+c.MS-c.FirstMS
+		m.firsts = append(m.firsts, float64(c.FirstMS)/1000)
+		if v := c.Speed(); v > 0 {
+			m.speeds = append(m.speeds, v)
+		}
+		if c.Served != "" {
+			m.Served[c.Served]++
+		}
 	}
-}
-
-func median[T int64 | float64](xs []T) T {
-	if len(xs) == 0 {
-		return 0
-	}
-	slices.Sort(xs)
-	return xs[len(xs)/2]
 }
 
 // events pushes a fresh snapshot whenever a result or a live attempt changes.
@@ -153,7 +166,7 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	quiet := time.Now()
 	for {
 		if now := s.fingerprint(); now != last {
-			data, err := s.snapshot()
+			data, err := s.snapshot(r.URL.Query().Get("suite"))
 			if err != nil {
 				slog.Error("Failed to read results", "error", err)
 				return
@@ -193,8 +206,8 @@ func (s *server) fingerprint() string {
 	return fmt.Sprint(h.Sum64(), len(s.live()))
 }
 
-func (s *server) api(w http.ResponseWriter, _ *http.Request) {
-	data, err := s.snapshot()
+func (s *server) api(w http.ResponseWriter, r *http.Request) {
+	data, err := s.snapshot(r.URL.Query().Get("suite"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -204,7 +217,8 @@ func (s *server) api(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write(data)
 }
 
-func (s *server) snapshot() ([]byte, error) {
+// snapshot is everything the page shows. An empty suite means all of them.
+func (s *server) snapshot(suite string) ([]byte, error) {
 	if _, err := s.store.Sync(); err != nil {
 		return nil, err
 	}
@@ -213,11 +227,10 @@ func (s *server) snapshot() ([]byte, error) {
 		return nil, err
 	}
 	all, _ = results.Under(all, results.DefaultLimits)
-	live := s.live()
-	by, groups := map[string]*model{}, map[string][]results.Attempt{}
+	by, groups, suites, tasks := map[string]*model{}, map[string][]results.Attempt{}, map[string]bool{}, map[string]bool{}
 	get := func(l string) *model {
 		if by[l] == nil {
-			by[l] = &model{Label: l, Points: []point{}}
+			by[l] = &model{Label: l, Played: []played{}, Served: map[string]int{}}
 		}
 		return by[l]
 	}
@@ -231,24 +244,29 @@ func (s *server) snapshot() ([]byte, error) {
 	}
 	done := []recent{}
 	for _, a := range all {
+		suites[a.Suite] = true
+		if suite != "" && a.Suite != suite {
+			continue
+		}
 		m := get(a.Label)
 		m.add(a.Calls)
 		groups[a.Label] = append(groups[a.Label], a)
-		switch a.Status {
-		case results.Infra:
+		secs := a.Secs - a.WaitSecs
+		if a.Status == results.Infra {
 			m.Rerun++
-		case results.Solved:
-			m.Solved++
-			m.Attempts++
-		case results.Blocked:
-			m.Blocked++
-			m.Attempts++
-		default:
-			m.Attempts++
+		} else {
+			tasks[a.Suite+"/"+a.Task] = true
+			m.Played = append(m.Played, played{a.Suite + "/" + a.Task, a.Status, a.Why, a.Output, secs, a.USD})
 		}
-		done = append(done, recent{a.Label, a.Suite, a.Task, a.Why, a.Status, a.Turns, a.Secs - a.WaitSecs, a.Output, a.USD, a.At})
+		done = append(done, recent{a.Label, a.Suite, a.Task, a.Why, a.Status, a.Turns, secs, a.Output, a.USD, a.At})
 	}
-	for _, l := range live {
+	live := []results.Live{}
+	for _, l := range s.live() {
+		suites[l.Suite] = true
+		if suite != "" && l.Suite != suite {
+			continue
+		}
+		live = append(live, l)
 		m := get(l.Label)
 		m.Running++
 		m.add(l.Calls)
@@ -256,27 +274,25 @@ func (s *server) snapshot() ([]byte, error) {
 	models := []*model{}
 	for label, m := range by {
 		if rates := results.Rates(groups[label]); len(rates) > 0 {
-			m.Tasks, m.Score, m.Rates = len(rates), results.Mean(rates), rates
+			m.Tasks, m.Score = len(rates), results.Mean(rates)
 		}
-		var speeds []float64
-		var firsts []int64
-		for _, p := range m.Points {
-			firsts = append(firsts, p.First)
-			if p.Speed > 0 {
-				speeds = append(speeds, p.Speed)
-			}
-		}
-		m.Speed, m.FirstMS = median(speeds), median(firsts)
-		sort.Slice(m.Points, func(i, j int) bool { return m.Points[i].At < m.Points[j].At })
-		m.Points = m.Points[max(0, len(m.Points)-1500):]
+		m.Partial = m.Tasks < len(tasks)
+		m.Speed, m.First = spreadOf(m.speeds), spreadOf(m.firsts)
 		models = append(models, m)
 	}
-	sort.Slice(models, func(i, j int) bool {
-		if models[i].Score.Mean != models[j].Score.Mean {
-			return models[i].Score.Mean > models[j].Score.Mean
+	// A model that has only played a few challenges must not top the table.
+	slices.SortFunc(models, func(a, b *model) int {
+		if a.Partial != b.Partial {
+			if b.Partial {
+				return -1
+			}
+			return 1
 		}
-		return models[i].Label < models[j].Label
+		return cmp.Or(cmp.Compare(b.Score.Mean, a.Score.Mean), cmp.Compare(a.Label, b.Label))
 	})
 	sort.Slice(done, func(i, j int) bool { return done[i].At > done[j].At })
-	return json.Marshal(map[string]any{"now": time.Now().UnixMilli(), "models": models, "live": live, "recent": done[:min(len(done), 25)]})
+	return json.Marshal(map[string]any{
+		"now": time.Now().UnixMilli(), "suite": suite, "suites": slices.Sorted(maps.Keys(suites)), "tasks": len(tasks),
+		"limit": results.DefaultLimits.Tokens, "models": models, "live": live, "recent": done[:min(len(done), 15)],
+	})
 }
