@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,6 +74,11 @@ func claudeArgs(m *provider.Model, lim results.Limits) []string {
 		"CLAUDE_CODE_MAX_OUTPUT_TOKENS=" + strconv.Itoa(lim.Reply), "/opt/bench/claude", "-p", "--model", m.ID,
 		"--dangerously-skip-permissions", "--disallowedTools=WebFetch,WebSearch",
 	}
+	if !strings.HasPrefix(m.ID, "claude-") {
+		// Its side requests would ask for Haiku, which other providers lack, and
+		// only Anthropic strips the attribution block from the prompt.
+		args = slices.Insert(args, 1, "ANTHROPIC_DEFAULT_HAIKU_MODEL="+m.ID, "CLAUDE_CODE_ATTRIBUTION_HEADER=0")
+	}
 	if m.Effort != "" {
 		args = append(args, "--effort", m.Effort)
 	}
@@ -103,7 +109,7 @@ func Play(ctx context.Context, m *provider.Model, t *sandbox.Task, lim results.L
 		defer showing.Unlock()
 		var a results.Attempt
 		rel.Snapshot(&a)
-		show(results.Live{Task: t.Name, Started: start.UnixMilli(), Turns: a.Turns, Limits: lim, Doing: "working", Output: a.Output, USD: a.USD, Calls: a.Calls})
+		show(results.Live{Agent: m.Agent(), Task: t.Name, Started: start.UnixMilli(), Turns: a.Turns, Limits: lim, Doing: "working", Output: a.Output, USD: a.USD, Calls: a.Calls})
 	}
 	rel = relay.New(m, t.Flag, lim, change, stop)
 	change()

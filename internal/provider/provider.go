@@ -105,8 +105,8 @@ func New(c Config, label string, spent float64) (*Model, error) {
 	switch p.API {
 	case "", "openai":
 	case "anthropic":
-		if m.Price.Input == 0 || m.Price.Output == 0 {
-			return nil, fmt.Errorf("%s needs a price, because Anthropic does not send costs", label)
+		if m.Cap > 0 && (m.Price.Input == 0 || m.Price.Output == 0) {
+			return nil, fmt.Errorf("%s has a cap but no price, and this API does not send costs", label)
 		}
 	default:
 		return nil, fmt.Errorf("provider %s: unknown api %q", m.Provider, p.API)

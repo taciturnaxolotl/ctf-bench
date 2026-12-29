@@ -113,6 +113,7 @@ type Attempt struct {
 // Live is an attempt in progress. It sits in a file beside the results, so
 // the web page can follow a run in another process.
 type Live struct {
+	Agent   string  `json:"agent"` // "crush" or "claude".
 	Label   string  `json:"label"`
 	Suite   string  `json:"suite"`
 	Task    string  `json:"task"`

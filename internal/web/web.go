@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -117,6 +118,7 @@ type played struct {
 
 type model struct {
 	Label   string           `json:"label"`
+	Agent   string           `json:"agent"` // "crush" or "claude".
 	Score   results.Interval `json:"score"`
 	Tasks   int              `json:"tasks"`
 	Partial bool             `json:"partial"` // Has not played every challenge others have.
@@ -217,6 +219,14 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+// agent reads which program played from the versions saved with an attempt.
+func agent(harness string) string {
+	if strings.Contains(harness, "Claude Code") {
+		return "claude"
+	}
+	return "crush"
+}
+
 // snapshot is everything the page shows. An empty suite means all of them.
 func (s *server) snapshot(suite string) ([]byte, error) {
 	if _, err := s.store.Sync(); err != nil {
@@ -251,6 +261,7 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 		m := get(a.Label)
 		m.add(a.Calls)
 		groups[a.Label] = append(groups[a.Label], a)
+		m.Agent = agent(a.Harness)
 		secs := a.Secs - a.WaitSecs
 		if a.Status == results.Infra {
 			m.Rerun++
@@ -269,6 +280,9 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 		live = append(live, l)
 		m := get(l.Label)
 		m.Running++
+		if m.Agent == "" {
+			m.Agent = l.Agent
+		}
 		m.add(l.Calls)
 	}
 	models := []*model{}

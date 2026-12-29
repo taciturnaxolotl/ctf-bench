@@ -50,3 +50,17 @@ id = "claude-opus-5-6"
 effort = "medium"
 cap = 15
 price = { input = 4, output = 20, cache_read = 0.2, cache_write = 5 }
+
+# claude code can also play other models, if their server speaks anthropic's api (hyper and splash both do)
+[providers.hyper-claude]
+url = "https://hyper.charm.land/v1"
+api = "anthropic"
+auth = "crush-hyper"
+jobs = 6
+
+[models."cc-prism-flash"]
+provider = "hyper-claude"
+agent = "claude"
+id = "prism-flash"
+cap = 15
+price = { input = 0.33, output = 1.31, cache_read = 0.03, cache_write = 0.33 }
