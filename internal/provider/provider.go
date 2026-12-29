@@ -30,9 +30,13 @@ var (
 // Config is models.toml.
 type Config struct {
 	Providers map[string]struct {
-		URL    string `toml:"url"`
-		Auth   string `toml:"auth"`
-		KeyEnv string `toml:"key_env"`
+		// Budget is dollars for all of the provider's models together, over
+		// every run. SpentBefore is what is not in the saved attempts.
+		Budget      float64 `toml:"budget"`
+		SpentBefore float64 `toml:"spent_before"`
+		URL         string  `toml:"url"`
+		Auth        string  `toml:"auth"`
+		KeyEnv      string  `toml:"key_env"`
 		// API is "openai", the default, or "anthropic" for the Messages API.
 		API string `toml:"api"`
 		// Jobs is attempts at once across all its models. Without it, models
@@ -84,6 +88,8 @@ type Model struct {
 	cap                         float64
 	mu                          sync.Mutex
 	spent, held, most           float64
+	// Over reports whether the shared budget is gone.
+	Over func() error
 }
 
 // New builds a model. spent is what earlier runs already cost.
@@ -199,6 +205,26 @@ func (m *Model) Expect(usd float64) {
 	m.most = max(m.most, usd)
 }
 
+// Need is what the next attempt may cost. Before a paid model has played, it is
+// a guess, so that several cannot start at once on nothing.
+func (m *Model) Need() float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.most == 0 && m.cap > 0 {
+		return 1
+	}
+	return m.most
+}
+
+// CannotStart reports whether the model's own cap has no room for an attempt.
+func (m *Model) CannotStart() bool {
+	t, err := m.Open()
+	if err == nil {
+		t.Close()
+	}
+	return err != nil
+}
+
 // Tab is one attempt's share of the budget.
 type Tab struct {
 	m           *Model
@@ -239,6 +265,11 @@ func (t *Tab) Close() {
 
 // OverCap reports ErrCap once the budget is gone. A zero cap means none.
 func (m *Model) OverCap() error {
+	if m.Over != nil {
+		if err := m.Over(); err != nil {
+			return fmt.Errorf("%w: %w", ErrCap, err)
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.cap > 0 && m.spent >= m.cap {

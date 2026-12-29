@@ -28,6 +28,7 @@ jobs = 1 # how many jobs do you want running concurrently?
 url = "https://api.anthropic.com/v1"
 api = "anthropic"
 key_env = "ANTHROPIC_API_KEY"
+budget = 50 # the most to spend on all of its models together, over every run. models can have their own cap too
 jobs = 4
 
 [models."claude-opus-5.6"]

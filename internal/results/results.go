@@ -151,20 +151,22 @@ type Attempt struct {
 // Live is an attempt in progress. It sits in a file beside the results, so
 // the web page can follow a run in another process.
 type Live struct {
-	Model   string  `json:"model"`
-	Agent   string  `json:"agent"` // "crush" or "claude".
-	Label   string  `json:"label"`
-	Suite   string  `json:"suite"`
-	Task    string  `json:"task"`
-	N       int     `json:"attempt"`
-	PID     int     `json:"pid"`
-	Started int64   `json:"started"` // Unix milliseconds.
-	Turns   int     `json:"turns"`
-	Output  int64   `json:"output"`
-	USD     float64 `json:"usd"`
-	Limits  Limits  `json:"limits"`
-	Doing   string  `json:"doing"`
-	Calls   []Call  `json:"calls"`
+	Provider string  `json:"provider"`
+	Held     float64 `json:"held,omitempty"` // Set aside from the budget.
+	Model    string  `json:"model"`
+	Agent    string  `json:"agent"` // "crush" or "claude".
+	Label    string  `json:"label"`
+	Suite    string  `json:"suite"`
+	Task     string  `json:"task"`
+	N        int     `json:"attempt"`
+	PID      int     `json:"pid"`
+	Started  int64   `json:"started"` // Unix milliseconds.
+	Turns    int     `json:"turns"`
+	Output   int64   `json:"output"`
+	USD      float64 `json:"usd"`
+	Limits   Limits  `json:"limits"`
+	Doing    string  `json:"doing"`
+	Calls    []Call  `json:"calls"`
 }
 
 // LivePath is where an attempt in progress is stored.

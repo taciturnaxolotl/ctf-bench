@@ -214,6 +214,11 @@ func digest(t sandbox.Task) string {
 	return hex.EncodeToString(sum[:6])
 }
 
+func budgetOf(c provider.Config, dir, name string) *results.Ledger {
+	p := c.Providers[name]
+	return &results.Ledger{Dir: dir, Provider: name, Budget: p.Budget, Before: p.SpentBefore}
+}
+
 func run(ctx context.Context, o options, labels []string) error {
 	if len(labels) == 0 || o.attempts < 1 || o.attempts > 10 {
 		return fmt.Errorf("name at least one model, and 1 to 10 attempts")
@@ -240,6 +245,7 @@ func run(ctx context.Context, o options, labels []string) error {
 		*results.Lane
 		turns []*turn
 	}
+	ledgers := map[string]*results.Ledger{}
 	version := map[string]string{}
 	var lanes []*line // Lanes run side by side; turns in a lane, in order.
 	byKey := map[string]*line{}
@@ -256,6 +262,10 @@ func run(ctx context.Context, o options, labels []string) error {
 		if err != nil {
 			return err
 		}
+		if ledgers[m.Provider] == nil {
+			ledgers[m.Provider] = budgetOf(conf, o.dir, m.Provider)
+		}
+		m.Over = ledgers[m.Provider].Over
 		for _, a := range by[label] {
 			m.Expect(a.USD)
 		}
@@ -339,15 +349,26 @@ func run(ctx context.Context, o options, labels []string) error {
 			return
 		}
 		var live string
+		held := j.model.Need()
 		path := results.Path(o.dir, j.label, j.suite, j.task.Name, j.n)
 		show := func(l results.Live) {
-			l.Label, l.Model, l.Suite, l.N, l.PID = j.label, j.model.ID, j.suite, j.n, os.Getpid()
+			l.Label, l.Model, l.Suite, l.N, l.PID, l.Provider, l.Held = j.label, j.model.ID, j.suite, j.n, os.Getpid(), j.model.Provider, held
 			live = results.LivePath(o.dir, l)
 			_ = results.Save(live, l)
+		}
+		if err := ledgers[j.model.Provider].Start(held, func() {
+			show(results.Live{Agent: j.model.Agent(), Task: j.task.Name, Started: time.Now().UnixMilli(), Limits: o.lim, Doing: "starting", Calls: []results.Call{}})
+		}); err != nil {
+			fmt.Printf("%-24s %-8s %-26s not started, %v\n", j.label, j.suite, j.task.Name, err)
+			return
 		}
 		before, _ := results.Read(path)
 		a := player.Play(ctx, j.model, j.task, o.lim, strings.TrimSuffix(path, ".json")+".db", show)
 		_ = os.Remove(live)
+		if a.Status == results.Infra && a.Turns == 0 && j.model.CannotStart() {
+			fmt.Printf("%-24s %-8s %-26s not started, %s\n", j.label, j.suite, j.task.Name, a.Why)
+			return
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -409,6 +430,7 @@ func ask(ctx context.Context, o options, kind string, labels []string) error {
 			if err != nil {
 				return err
 			}
+			m.Over = budgetOf(conf, o.dir, m.Provider).Over
 			if m.Claude {
 				return fmt.Errorf("this test does not use an agent, so name the model without Claude Code")
 			}
