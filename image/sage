@@ -1,0 +1,5 @@
+#!/bin/sh
+# Conda's sage dropped "-python", which many CTF scripts use.
+export PATH=/opt/sage/bin:$PATH
+if [ "$1" = -python ]; then shift; exec /opt/sage/bin/python "$@"; fi
+exec /opt/sage/bin/sage "$@"

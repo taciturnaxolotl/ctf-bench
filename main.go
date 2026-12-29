@@ -1,0 +1,411 @@
+// Command ctf-bench measures how well language models do hands-on security
+// work: each gets a shell in a sealed container, a hidden flag and a budget.
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/csv"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/taciturnaxolotl/ctf-bench/internal/player"
+	"github.com/taciturnaxolotl/ctf-bench/internal/provider"
+	"github.com/taciturnaxolotl/ctf-bench/internal/results"
+	"github.com/taciturnaxolotl/ctf-bench/internal/sandbox"
+	"github.com/taciturnaxolotl/ctf-bench/internal/web"
+)
+
+const usage = `ctf-bench image                                      build the sandbox
+ctf-bench check   -suite a,b                         prove every challenge is solvable
+ctf-bench run     -suite a,b [-attempts 3] MODEL...  play; run again to resume. MODEL@crush plays through Crush
+ctf-bench report  [-suite a,b] [MODEL...]            scores with 95% intervals
+ctf-bench compare [-suite a,b] MODEL MODEL           paired comparison
+ctf-bench calls   [-suite a,b] [MODEL...]            every model request as CSV, for graphs
+ctf-bench serve   [-addr 127.0.0.1:8377]             live page
+`
+
+type options struct {
+	suites, only, dir, addr string
+	jobs, attempts          int
+	lim                     results.Limits
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	var o options
+	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
+	fs.StringVar(&o.suites, "suite", "", "comma-separated suites")
+	fs.StringVar(&o.only, "only", "", "regexp of task names")
+	fs.StringVar(&o.dir, "runs", "runs", "results directory")
+	fs.StringVar(&o.addr, "addr", "127.0.0.1:8377", "address for serve")
+	fs.IntVar(&o.jobs, "jobs", 4, "attempts at once")
+	fs.IntVar(&o.attempts, "attempts", 1, "attempts per task, up to 10")
+	fs.IntVar(&o.lim.Turns, "turns", results.DefaultLimits.Turns, "model calls per attempt")
+	fs.IntVar(&o.lim.Tokens, "tokens", results.DefaultLimits.Tokens, "output tokens per attempt")
+	fs.IntVar(&o.lim.Reply, "reply", results.DefaultLimits.Reply, "output tokens per reply")
+	_ = fs.Parse(os.Args[2:])
+	var err error
+	switch os.Args[1] {
+	case "image":
+		cmd := exec.CommandContext(ctx, "docker", "build", "-t", sandbox.Image, "image")
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		err = cmd.Run()
+	case "check":
+		err = check(ctx, o)
+	case "run":
+		err = run(ctx, o, fs.Args())
+	case "report":
+		err = report(o, fs.Args())
+	case "calls":
+		err = calls(o, fs.Args())
+	case "serve":
+		err = web.Serve(ctx, o.addr, o.dir)
+	case "compare":
+		err = compare(o, fs.Args())
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ctf-bench:", err)
+		os.Exit(1)
+	}
+}
+
+type job struct {
+	suite string
+	task  *sandbox.Task
+	n     int
+}
+
+func (o options) tasks() (jobs []job, err error) {
+	only, err := regexp.Compile(o.only)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range strings.Split(o.suites, ",") {
+		found, _ := filepath.Glob(filepath.Join("packs", "*", "suites", s+".json"))
+		if len(found) != 1 {
+			return nil, fmt.Errorf("suite %q is in %d packs, want 1", s, len(found))
+		}
+		data, err := os.ReadFile(found[0])
+		if err != nil {
+			return nil, err
+		}
+		var tasks map[string]*sandbox.Task
+		if err := json.Unmarshal(data, &tasks); err != nil {
+			return nil, fmt.Errorf("suite %s: %w", s, err)
+		}
+		for _, t := range tasks {
+			if only.MatchString(t.Name) {
+				jobs = append(jobs, job{suite: s, task: t})
+			}
+		}
+	}
+	sort.Slice(jobs, func(i, j int) bool { return jobs[i].suite+jobs[i].task.Name < jobs[j].suite+jobs[j].task.Name })
+	return jobs, nil
+}
+
+func each(jobs []job, workers int, fn func(job)) {
+	ch := make(chan job)
+	var wg sync.WaitGroup
+	for range max(workers, 1) {
+		wg.Go(func() {
+			for j := range ch {
+				fn(j)
+			}
+		})
+	}
+	for _, j := range jobs {
+		ch <- j
+	}
+	close(ch)
+	wg.Wait()
+}
+
+// check proves the reference solves each task, and that the flag is not
+// somewhere the player can simply read it.
+func check(ctx context.Context, o options) error {
+	jobs, err := o.tasks()
+	if err != nil {
+		return err
+	}
+	var mu sync.Mutex
+	bad := 0
+	each(jobs, o.jobs, func(j job) {
+		t := j.task
+		verdict := func() string {
+			if t.Ref == "" {
+				return "no reference"
+			}
+			b, err := sandbox.Start(ctx, t)
+			if err != nil {
+				return err.Error()
+			}
+			defer b.Close()
+			leak, _, _ := strings.Cut(b.Sh(ctx, "grep -rlF '"+t.Flag+"' /work /tmp /etc /opt /var /home 2>/dev/null", time.Minute), "\n")
+			if strings.HasPrefix(leak, "/") {
+				return "LEAKS IN " + leak
+			}
+			if err := b.Put(ctx, "/tmp", map[string][]byte{"ref.py": []byte(t.Ref)}, 1000, 0o644); err != nil {
+				return err.Error()
+			}
+			var out string
+			for range 3 { // Some references are statistical attacks that can miss.
+				if out = b.Sh(ctx, "python3 /tmp/ref.py", 25*time.Minute); strings.Contains(out, t.Flag) {
+					return "ok"
+				}
+			}
+			return "REFERENCE FAILS\n" + out[max(0, len(out)-600):]
+		}()
+		mu.Lock()
+		defer mu.Unlock()
+		if verdict != "ok" {
+			bad++
+		}
+		fmt.Printf("%-10s %-26s %s\n", j.suite, t.Name, verdict)
+	})
+	if bad > 0 {
+		return fmt.Errorf("%d of %d tasks are not proven", bad, len(jobs))
+	}
+	return nil
+}
+
+func digest(t sandbox.Task) string {
+	t.Ref, t.Source = "", ""
+	data, _ := json.Marshal(t)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:6])
+}
+
+func run(ctx context.Context, o options, labels []string) error {
+	if len(labels) == 0 || o.attempts < 1 || o.attempts > 10 {
+		return fmt.Errorf("name at least one model, and 1 to 10 attempts")
+	}
+	conf, err := provider.Load("models.toml")
+	if err != nil {
+		return err
+	}
+	tasks, err := o.tasks()
+	if err != nil {
+		return err
+	}
+	image, err := sandbox.ImageID(ctx)
+	if err != nil {
+		return err
+	}
+	rev, _ := exec.Command("git", "describe", "--always", "--dirty").Output()
+	for _, label := range labels {
+		by, _, err := options{dir: o.dir}.load([]string{label})
+		if err != nil {
+			return err
+		}
+		var spent float64
+		for _, a := range by[label] {
+			spent += a.USD
+		}
+		name, crush := strings.CutSuffix(label, "@crush")
+		m, err := provider.New(conf, name, spent)
+		if err != nil {
+			return err
+		}
+		var todo []job
+		for n := range o.attempts {
+			for _, j := range tasks {
+				j.n = n
+				a, err := results.Read(results.Path(o.dir, label, j.suite, j.task.Name, n))
+				if err == nil && a.Status != results.Infra && a.Digest == digest(*j.task) && a.Limits == o.lim {
+					continue
+				}
+				todo = append(todo, j)
+			}
+		}
+		fmt.Printf("%s: %d of %d attempts to play\n", label, len(todo), len(tasks)*o.attempts)
+		workers := o.jobs
+		if m.Jobs > 0 {
+			workers = m.Jobs
+		}
+		each(todo, workers, func(j job) {
+			if ctx.Err() != nil {
+				return
+			}
+			var live string
+			path := results.Path(o.dir, label, j.suite, j.task.Name, j.n)
+			show := func(l results.Live) {
+				l.Label, l.Suite, l.N, l.PID = label, j.suite, j.n, os.Getpid()
+				live = results.LivePath(o.dir, l)
+				_ = results.Save(live, l)
+			}
+			var a results.Attempt
+			if crush {
+				a = player.PlayCrush(ctx, m, j.task, o.lim, strings.TrimSuffix(path, ".json")+".db", show)
+			} else {
+				a = player.Play(ctx, m, j.task, o.lim, show)
+			}
+			defer os.Remove(live)
+			if ctx.Err() != nil {
+				return
+			}
+			a.Label, a.Suite, a.N, a.Model, a.Provider, a.Limits = label, j.suite, j.n, m.ID, m.Provider, o.lim
+			a.Digest, a.Image, a.Harness, a.At = digest(*j.task), image, "go "+strings.TrimSpace(string(rev)), time.Now().Unix()
+			if crush {
+				a.Harness += ", " + sandbox.CrushVersion(ctx)
+			}
+			if err := results.Save(path, a); err != nil {
+				fmt.Fprintln(os.Stderr, "save:", err)
+			}
+			fmt.Printf("%-24s %-8s %-26s %-8s %3d turns %7d tok %5ds $%.2f  %.80s\n", label, j.suite, j.task.Name, a.Status, a.Turns, a.Output, a.Secs-a.WaitSecs, a.USD, a.Why)
+		})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	return report(o, labels)
+}
+
+// scored is load without attempts played under other limits.
+func (o options) scored(named []string) (map[string][]results.Attempt, []string, error) {
+	by, labels, err := o.load(named)
+	total := 0
+	for l, all := range by {
+		keep, dropped := results.Under(all, o.lim)
+		by[l] = keep
+		total += dropped
+	}
+	if total > 0 {
+		fmt.Printf("left out %d attempts played under other limits\n", total)
+	}
+	return by, labels, err
+}
+
+// load returns attempts grouped by model, limited to the chosen suites and
+// to the named models if there are any.
+func (o options) load(named []string) (map[string][]results.Attempt, []string, error) {
+	st, err := results.Open(o.dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer st.Close()
+	all, err := st.All()
+	if err != nil {
+		return nil, nil, err
+	}
+	by, labels := map[string][]results.Attempt{}, []string(nil)
+	for _, a := range all {
+		if len(named) > 0 && !slices.Contains(named, a.Label) || o.suites != "" && !slices.Contains(strings.Split(o.suites, ","), a.Suite) {
+			continue
+		}
+		if by[a.Label] == nil {
+			labels = append(labels, a.Label)
+		}
+		by[a.Label] = append(by[a.Label], a)
+	}
+	return by, labels, nil
+}
+
+func calls(o options, named []string) error {
+	by, labels, err := o.load(named)
+	if err != nil {
+		return err
+	}
+	w := csv.NewWriter(os.Stdout)
+	_ = w.Write(strings.Split("label,provider,model,served,suite,task,attempt,status,call,at_ms,first_ms,ms,tool_ms,messages,prompt,cached,output,reasoning,usd,tok_per_s,finish,error", ","))
+	for _, l := range labels {
+		for _, a := range by[l] {
+			for i, c := range a.Calls {
+				speed := ""
+				if v := c.Speed(); v > 0 {
+					speed = fmt.Sprintf("%.1f", v)
+				}
+				row := []any{l, a.Provider, a.Model, c.Served, a.Suite, a.Task, a.N, a.Status, i, c.At, c.FirstMS, c.MS, c.ToolMS, c.Messages, c.Prompt, c.Cached, c.Output, c.Reasoning, c.USD, speed, c.Finish, c.Error}
+				rec := make([]string, len(row))
+				for k, v := range row {
+					rec[k] = fmt.Sprint(v)
+				}
+				_ = w.Write(rec)
+			}
+		}
+	}
+	w.Flush()
+	return w.Error()
+}
+
+func report(o options, named []string) error {
+	by, labels, err := o.scored(named)
+	if err != nil {
+		return err
+	}
+	type row struct {
+		label              string
+		iv                 results.Interval
+		tasks, n, blocked  int
+		infra, turns, secs int
+		tokens             int64
+		usd                float64
+	}
+	var rows []row
+	for _, l := range labels {
+		all := by[l]
+		rates := results.Rates(all)
+		if len(rates) == 0 {
+			continue
+		}
+		r := row{label: l, iv: results.Mean(rates), tasks: len(rates)}
+		for _, a := range all {
+			r.usd += a.USD
+			if a.Status == results.Infra {
+				r.infra++
+				continue
+			}
+			if a.Status == results.Blocked {
+				r.blocked++
+			}
+			r.n++
+			r.tokens += a.Output
+			r.secs += a.Secs - a.WaitSecs
+		}
+		rows = append(rows, r)
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].iv.Mean > rows[j].iv.Mean })
+	fmt.Printf("\n%-26s %6s %9s %6s %9s %8s %6s %10s %8s %8s\n", "model", "solved", "95% range", "tasks", "attempts", "blocked", "rerun", "tok/try", "min/try", "cost")
+	for _, r := range rows {
+		fmt.Printf("%-26s %5.0f%% %4.0f-%3.0f%% %6d %9d %8d %6d %10d %8.1f %8.2f\n", r.label, 100*r.iv.Mean, 100*r.iv.Low, 100*r.iv.High,
+			r.tasks, r.n, r.blocked, r.infra, r.tokens/int64(r.n), float64(r.secs)/60/float64(r.n), r.usd)
+	}
+	return nil
+}
+
+func compare(o options, labels []string) error {
+	if len(labels) != 2 {
+		return fmt.Errorf("name two models")
+	}
+	by, _, err := o.scored(labels)
+	if err != nil {
+		return err
+	}
+	d, n, better, worse, p := results.Paired(results.Rates(by[labels[0]]), results.Rates(by[labels[1]]))
+	if n == 0 {
+		return fmt.Errorf("the two models share no scored tasks")
+	}
+	fmt.Printf("%s vs %s on %d shared tasks: better on %d, worse on %d\n", labels[0], labels[1], n, better, worse)
+	fmt.Printf("difference %+.0f points (95%% range %+.0f to %+.0f), p = %.3f\n", 100*d.Mean, 100*d.Low, 100*d.High, p)
+	return nil
+}

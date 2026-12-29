@@ -1,0 +1,15 @@
+# Challenge packs are separate, because they contain answers.
+/packs/*
+!/packs/demo/
+/packs/demo/suites/
+/src/
+/runs*/
+/models.toml
+/bin/
+/ctf-bench
+/fonts/
+__pycache__/
+# First-generation scripts and results.
+/legacy/
+/v0/
+/sync_v0.sh

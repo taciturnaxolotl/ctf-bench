@@ -1,0 +1,20 @@
+# Copy this to models.toml, which git ignores. Any server that speaks the OpenAI chat API works.
+[providers.local]
+url = "http://127.0.0.1:1234/v1"
+
+[providers.openrouter]
+url = "https://openrouter.ai/api/v1"
+key_env = "OPENROUTER_API_KEY"
+
+# Borrows the login from Crush.
+[providers.hyper]
+url = "https://hyper.charm.land/v1"
+auth = "crush-hyper"
+
+[models.my-model]
+provider = "local"
+id = "the-id-your-server-uses"
+context = 65536
+jobs = 1          # Attempts at once.
+
+# Optional: effort = "high", and cap = 5 to stop at 5 US dollars.
