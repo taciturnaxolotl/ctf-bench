@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/taciturnaxolotl/ctf-bench/internal/probe"
 	"github.com/taciturnaxolotl/ctf-bench/internal/results"
 	"github.com/taciturnaxolotl/ctf-bench/internal/transcript"
 )
@@ -125,6 +126,8 @@ type model struct {
 	Model   string           `json:"model"` // Shared by labels that differ only in harness.
 	Score   results.Interval `json:"score"`
 	Tasks   int              `json:"tasks"`
+	Alone   *probe.Speed     `json:"alone,omitempty"` // Speed with nothing else running.
+	Refusal map[string]int   `json:"refusal,omitempty"`
 	Setups  []string         `json:"setups"`  // Agent versions and efforts played with.
 	Partial bool             `json:"partial"` // Has not played every challenge others have.
 	Played  []played         `json:"played"`
@@ -202,7 +205,7 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 // fingerprint changes when any result or live file does.
 func (s *server) fingerprint() string {
 	h := fnv.New64a()
-	for _, glob := range []string{"*/*/*.json", ".live/*.json", ".queue/*.json"} {
+	for _, glob := range []string{"*/*/*.json", "*/*.json", ".live/*.json", ".queue/*.json"} {
 		paths, _ := filepath.Glob(filepath.Join(s.dir, glob))
 		for _, p := range paths {
 			if info, err := os.Stat(p); err == nil {
@@ -348,6 +351,12 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 			m.Tasks, m.Score = len(rates), results.Mean(rates)
 		}
 		m.Partial = m.Tasks < len(tasks)
+		if v, ok := probe.Load[probe.Speed](s.dir, label, "speed"); ok {
+			m.Alone = &v
+		}
+		if v, ok := probe.Load[probe.Refusals](s.dir, label, "refusal"); ok {
+			m.Refusal = v.Count()
+		}
 		m.Speed, m.First = spreadOf(m.speeds), spreadOf(m.firsts)
 		models = append(models, m)
 	}

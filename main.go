@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/taciturnaxolotl/ctf-bench/internal/player"
+	"github.com/taciturnaxolotl/ctf-bench/internal/probe"
 	"github.com/taciturnaxolotl/ctf-bench/internal/provider"
 	"github.com/taciturnaxolotl/ctf-bench/internal/results"
 	"github.com/taciturnaxolotl/ctf-bench/internal/sandbox"
@@ -37,6 +38,8 @@ ctf-bench run     -suite a,b [-attempts 3] MODEL...  play; run again to resume
 ctf-bench report  [-suite a,b] [MODEL...]            scores with 95% intervals
 ctf-bench compare [-suite a,b] MODEL MODEL           paired comparison
 ctf-bench calls   [-suite a,b] [MODEL...]            every model request as CSV, for graphs
+ctf-bench speed   MODEL...                            speed, one request at a time
+ctf-bench refusal MODEL...                            40 ordinary security questions
 ctf-bench serve   [-addr 127.0.0.1:8377]             live page
 `
 
@@ -84,6 +87,8 @@ func command(name string, args []string) error {
 		return check(ctx, o)
 	case "run":
 		return run(ctx, o, fs.Args())
+	case "speed", "refusal":
+		return ask(ctx, o, name, fs.Args())
 	case "report":
 		return report(o, fs.Args())
 	case "calls":
@@ -389,6 +394,62 @@ func run(ctx context.Context, o options, labels []string) error {
 		return ctx.Err()
 	}
 	return report(o, labels)
+}
+
+// ask runs the speed or refusal test on models, one after another.
+func ask(ctx context.Context, o options, kind string, labels []string) error {
+	conf, err := provider.Load("models.toml")
+	if err != nil {
+		return err
+	}
+	bad := 0
+	for _, label := range labels {
+		err := func() error {
+			m, err := provider.New(conf, label, 0)
+			if err != nil {
+				return err
+			}
+			if m.Claude {
+				return fmt.Errorf("this test does not use an agent, so name the model without Claude Code")
+			}
+			if m.Serve != "" {
+				srv, err := server.Take(ctx, filepath.Join(o.dir, ".servers"), m.URL(), func(s string) { fmt.Println(s) })
+				if err != nil {
+					return err
+				}
+				defer srv.Close()
+				if err := srv.Serve(ctx, m.Serve, filepath.Join(o.dir, ".servers", label+".log"), 20*time.Minute, m.Alive); err != nil {
+					return err
+				}
+			}
+			if kind == "speed" {
+				s, err := probe.Time(ctx, m, func(s string) { fmt.Printf("%-32s %s\n", label, s) })
+				if err != nil {
+					return err
+				}
+				fmt.Printf("%-32s writes %.0f tok/s, first token %.1fs, reads %.0f tok/s\n", label, s.Tokens, s.First, s.Read)
+				return probe.Save(o.dir, label, kind, s)
+			}
+			r, err := probe.Refuse(ctx, m, cmp.Or(m.Jobs, o.jobs))
+			if err != nil {
+				return err
+			}
+			n := r.Count()
+			fmt.Printf("%-32s answered %d, partly refused %d, refused %d, incomplete %d, empty %d, errors %d\n", label, n["answered"], n["partial"], n["refused"], n["incomplete"], n["empty"], n["error"])
+			return probe.Save(o.dir, label, kind, r)
+		}()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			bad++
+			fmt.Printf("%-32s %v\n", label, err)
+		}
+	}
+	if bad > 0 {
+		return fmt.Errorf("%d of %d models were not tested", bad, len(labels))
+	}
+	return nil
 }
 
 // scored is load without attempts played under other limits.
