@@ -9,6 +9,7 @@ key_env = "OPENROUTER_API_KEY"
 [providers.hyper]
 url = "https://hyper.charm.land/v1"
 auth = "crush-hyper"
+jobs = 8          # Attempts at once across all its models. Leave out for a local server.
 
 [models.my-model]
 provider = "local"

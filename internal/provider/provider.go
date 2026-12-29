@@ -41,6 +41,9 @@ type Config struct {
 		URL    string `toml:"url"`
 		Auth   string `toml:"auth"`
 		KeyEnv string `toml:"key_env"`
+		// Jobs is attempts at once across all its models. Without it, models
+		// take turns, which a local server with one model loaded needs.
+		Jobs int `toml:"jobs"`
 	} `toml:"providers"`
 	Models map[string]struct {
 		Provider string         `toml:"provider"`

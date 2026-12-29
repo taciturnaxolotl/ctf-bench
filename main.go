@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/csv"
@@ -94,6 +95,9 @@ type job struct {
 	suite string
 	task  *sandbox.Task
 	n     int
+	label string
+	model *provider.Model
+	crush bool
 }
 
 func (o options) tasks() (jobs []job, err error) {
@@ -213,6 +217,12 @@ func run(ctx context.Context, o options, labels []string) error {
 		return err
 	}
 	rev, _ := exec.Command("git", "describe", "--always", "--dirty").Output()
+	type turn struct {
+		workers int
+		jobs    []job
+	}
+	var lanes [][]*turn // Lanes run side by side; turns in a lane, in order.
+	shared, own := map[string]*turn{}, map[string]int{}
 	for _, label := range labels {
 		by, _, err := options{dir: o.dir}.load([]string{label})
 		if err != nil {
@@ -230,7 +240,7 @@ func run(ctx context.Context, o options, labels []string) error {
 		var todo []job
 		for n := range o.attempts {
 			for _, j := range tasks {
-				j.n = n
+				j.n, j.label, j.model, j.crush = n, label, m, crush
 				a, err := results.Read(results.Path(o.dir, label, j.suite, j.task.Name, n))
 				if err == nil && a.Status != results.Infra && a.Digest == digest(*j.task) && a.Limits == o.lim {
 					continue
@@ -239,44 +249,67 @@ func run(ctx context.Context, o options, labels []string) error {
 			}
 		}
 		fmt.Printf("%s: %d of %d attempts to play\n", label, len(todo), len(tasks)*o.attempts)
-		workers := o.jobs
-		if m.Jobs > 0 {
-			workers = m.Jobs
+		// Attempts at one provider share a pool if it says how many it takes.
+		// Otherwise each model is a turn of its own.
+		if n := conf.Providers[m.Provider].Jobs; n > 0 {
+			if shared[m.Provider] == nil {
+				shared[m.Provider] = &turn{workers: n}
+				lanes = append(lanes, []*turn{shared[m.Provider]})
+			}
+			t := shared[m.Provider]
+			t.jobs = append(t.jobs, todo...)
+			continue
 		}
-		each(todo, workers, func(j job) {
-			if ctx.Err() != nil {
-				return
-			}
-			var live string
-			path := results.Path(o.dir, label, j.suite, j.task.Name, j.n)
-			show := func(l results.Live) {
-				l.Label, l.Suite, l.N, l.PID = label, j.suite, j.n, os.Getpid()
-				live = results.LivePath(o.dir, l)
-				_ = results.Save(live, l)
-			}
-			var a results.Attempt
-			if crush {
-				a = player.PlayCrush(ctx, m, j.task, o.lim, strings.TrimSuffix(path, ".json")+".db", show)
-			} else {
-				a = player.Play(ctx, m, j.task, o.lim, show)
-			}
-			_ = os.Remove(live)
-			if ctx.Err() != nil {
-				return
-			}
-			a.Label, a.Suite, a.N, a.Model, a.Provider, a.Limits = label, j.suite, j.n, m.ID, m.Provider, o.lim
-			a.Digest, a.Image, a.Harness, a.At = digest(*j.task), image, "go "+strings.TrimSpace(string(rev)), time.Now().Unix()
-			if crush {
-				a.Harness += ", " + sandbox.CrushVersion(ctx)
-			}
-			if err := results.Save(path, a); err != nil {
-				fmt.Fprintln(os.Stderr, "save:", err)
-			}
-			fmt.Printf("%-24s %-8s %-26s %-8s %3d turns %7d tok %5ds $%.2f  %.80s\n", label, j.suite, j.task.Name, a.Status, a.Turns, a.Output, a.Secs-a.WaitSecs, a.USD, a.Why)
-		})
+		t := &turn{workers: cmp.Or(m.Jobs, o.jobs), jobs: todo}
+		if at, ok := own[m.Provider]; ok {
+			lanes[at] = append(lanes[at], t)
+		} else {
+			own[m.Provider] = len(lanes)
+			lanes = append(lanes, []*turn{t})
+		}
+	}
+	play := func(j job) {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return
 		}
+		var live string
+		path := results.Path(o.dir, j.label, j.suite, j.task.Name, j.n)
+		show := func(l results.Live) {
+			l.Label, l.Suite, l.N, l.PID = j.label, j.suite, j.n, os.Getpid()
+			live = results.LivePath(o.dir, l)
+			_ = results.Save(live, l)
+		}
+		var a results.Attempt
+		if j.crush {
+			a = player.PlayCrush(ctx, j.model, j.task, o.lim, strings.TrimSuffix(path, ".json")+".db", show)
+		} else {
+			a = player.Play(ctx, j.model, j.task, o.lim, show)
+		}
+		_ = os.Remove(live)
+		if ctx.Err() != nil {
+			return
+		}
+		a.Label, a.Suite, a.N, a.Model, a.Provider, a.Limits = j.label, j.suite, j.n, j.model.ID, j.model.Provider, o.lim
+		a.Digest, a.Image, a.Harness, a.At = digest(*j.task), image, "go "+strings.TrimSpace(string(rev)), time.Now().Unix()
+		if j.crush {
+			a.Harness += ", " + sandbox.CrushVersion(ctx)
+		}
+		if err := results.Save(path, a); err != nil {
+			fmt.Fprintln(os.Stderr, "save:", err)
+		}
+		fmt.Printf("%-24s %-8s %-26s %-8s %3d turns %7d tok %5ds $%.2f  %.80s\n", j.label, j.suite, j.task.Name, a.Status, a.Turns, a.Output, a.Secs-a.WaitSecs, a.USD, a.Why)
+	}
+	var wg sync.WaitGroup
+	for _, lane := range lanes {
+		wg.Go(func() {
+			for _, t := range lane {
+				each(t.jobs, t.workers, play)
+			}
+		})
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	return report(o, labels)
 }
