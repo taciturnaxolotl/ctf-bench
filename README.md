@@ -2,7 +2,7 @@
     <img src="https://l4.dunkirk.sh/i/yWR1VUFf2ErR.svg" alt="ctf-bench title graphic" />
 </p>
 
-Knowing which model to use for cyber especially amongst local models always felt like a gamble based on vibes which I personally hate so I decided to do a little benchmaxing a voilà we have this! This uses a collection of challenges (private for now unfortunately so the benchmarks don't get tainted) in packs that can be tested against multiple api endpoints and models. Each run is conducted in a sealed container and can run through [crush](https://github.com/charmbracelet/crush) or a small built-in loop.
+Knowing which model to use for cyber especially amongst local models always felt like a gamble based on vibes which I personally hate so I decided to do a little benchmaxing a voilà we have this! This uses a collection of challenges (private for now unfortunately so the benchmarks don't get tainted) in packs that can be tested against multiple api endpoints and models. Each run is conducted in a sealed container with [crush](https://github.com/charmbracelet/crush) as the agent.
 
 The canonical repo for this is hosted on tangled over at [`dunkirk.sh/ctf-bench`](https://tangled.org/dunkirk.sh/ctf-bench)
 
@@ -43,11 +43,11 @@ jobs = 1 # how many jobs do you want running concurrently?
 ## Usage
 
 ```bash
-./ctf-bench run -suite demo my-model@crush             # run it again to resume
-./ctf-bench run -suite demo -attempts 3 my-model@crush
+./ctf-bench run -suite demo my-model                   # run it again to resume
+./ctf-bench run -suite demo -attempts 3 my-model
 ./ctf-bench serve                                     # live page at http://127.0.0.1:8377
 ./ctf-bench report
-./ctf-bench compare my-model@crush other-model@crush
+./ctf-bench compare my-model other-model
 ./ctf-bench calls > calls.csv                         # every model request, for other tools
 sqlite3 runs/bench.db "SELECT label, avg(tok_per_s) FROM speeds GROUP BY label"
 ```
@@ -93,7 +93,7 @@ A suite is a JSON object of tasks:
 | `ref` | Python solution that prints the flag, for `check` |
 | `prompt_style` | `bare` leaves out any mention of a CTF |
 
-The suite can then be played with `./ctf-bench run -suite my-suite my-model@crush`.
+The suite can then be played with `./ctf-bench run -suite my-suite my-model`.
 
 <p align="center">
     <img src="https://raw.githubusercontent.com/taciturnaxolotl/carriage/main/.github/images/line-break.svg" />

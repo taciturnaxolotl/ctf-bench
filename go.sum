@@ -1,5 +1,3 @@
-charm.land/fantasy/v2 v2.0.0-20261222200816-0c0b8c98bb92 h1:lK7n8i/quLrA3XxMcZ5Q7mvCRcdE2QqsKNaPU+d7u3A=
-charm.land/fantasy/v2 v2.0.0-20261222200816-0c0b8c98bb92/go.mod h1:skBQpCV4R9TUUVUd5c6aueSITvzaLDAbu4NVIFXsuOI=
 github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk=
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=

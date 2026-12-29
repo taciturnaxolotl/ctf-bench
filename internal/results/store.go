@@ -13,7 +13,7 @@ import (
 )
 
 // Store is a SQLite index of the results directory. The JSON files stay the
-// record, transcripts included; the database holds the numbers, and deleting
+// record; the database holds the numbers, and deleting
 // it only means the next Sync rebuilds it.
 type Store struct {
 	dir string
@@ -24,7 +24,7 @@ type Store struct {
 const schema = `
 CREATE TABLE IF NOT EXISTS attempts (
 	id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, mtime INTEGER NOT NULL,
-	label TEXT NOT NULL, player TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+	label TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
 	suite TEXT NOT NULL, task TEXT NOT NULL, cat TEXT NOT NULL, attempt INTEGER NOT NULL,
 	status TEXT NOT NULL, why TEXT NOT NULL, turns INTEGER NOT NULL, wrong INTEGER NOT NULL,
 	secs INTEGER NOT NULL, wait_secs INTEGER NOT NULL,
@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS calls (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS calls_at ON calls(at_ms);
 CREATE VIEW IF NOT EXISTS speeds AS
-	SELECT a.label, a.player, a.model, a.suite, a.task, a.attempt, a.status, c.*,
+	SELECT a.label, a.model, a.suite, a.task, a.attempt, a.status, c.*,
 		CASE WHEN c.first_ms > 0 AND c.ms - c.first_ms > 100 AND c.output >= 50
 			THEN (c.output - 1) * 1000.0 / (c.ms - c.first_ms) END AS tok_per_s
 	FROM calls c JOIN attempts a ON a.id = c.attempt_id;`
@@ -135,15 +135,11 @@ func (s *Store) put(path string, mtime int64, a Attempt) error {
 	if _, err := tx.Exec("DELETE FROM attempts WHERE path = ?", path); err != nil {
 		return err
 	}
-	player := "basic"
-	if strings.HasSuffix(a.Label, "@crush") {
-		player = "crush"
-	}
 	limits, err := json.Marshal(a.Limits)
 	if err != nil {
 		return err
 	}
-	res, err := tx.Exec("INSERT INTO attempts VALUES (NULL"+strings.Repeat(",?", 26)+")", path, mtime, a.Label, player, a.Provider, a.Model, a.Suite, a.Task, a.Cat, a.N,
+	res, err := tx.Exec("INSERT INTO attempts VALUES (NULL"+strings.Repeat(",?", 25)+")", path, mtime, a.Label, a.Provider, a.Model, a.Suite, a.Task, a.Cat, a.N,
 		a.Status, a.Why, a.Turns, a.Wrong, a.Secs, a.WaitSecs, a.Output, a.Reasoning, a.Prompt, a.Cached, a.USD, string(limits), a.Digest, a.Image, a.Harness, a.At)
 	if err != nil {
 		return err
@@ -161,7 +157,7 @@ func (s *Store) put(path string, mtime int64, a Attempt) error {
 	return tx.Commit()
 }
 
-// All returns every attempt with its calls, without transcripts.
+// All returns every attempt with its calls.
 func (s *Store) All() ([]Attempt, error) {
 	rows, err := s.db.Query(`SELECT id, label, provider, model, suite, task, cat, attempt, status, why, turns, wrong, secs, wait_secs,
 		output, reasoning, prompt, cached, usd, limits, digest, image, harness, at FROM attempts ORDER BY at, id`)

@@ -31,7 +31,7 @@ import (
 
 const usage = `ctf-bench image                                      build the sandbox
 ctf-bench check   -suite a,b                         prove every challenge is solvable
-ctf-bench run     -suite a,b [-attempts 3] MODEL...  play; run again to resume. MODEL@crush plays through Crush
+ctf-bench run     -suite a,b [-attempts 3] MODEL...  play; run again to resume
 ctf-bench report  [-suite a,b] [MODEL...]            scores with 95% intervals
 ctf-bench compare [-suite a,b] MODEL MODEL           paired comparison
 ctf-bench calls   [-suite a,b] [MODEL...]            every model request as CSV, for graphs
@@ -97,7 +97,6 @@ type job struct {
 	n     int
 	label string
 	model *provider.Model
-	crush bool
 }
 
 func (o options) tasks() (jobs []job, err error) {
@@ -232,15 +231,14 @@ func run(ctx context.Context, o options, labels []string) error {
 		for _, a := range by[label] {
 			spent += a.USD
 		}
-		name, crush := strings.CutSuffix(label, "@crush")
-		m, err := provider.New(conf, name, spent)
+		m, err := provider.New(conf, label, spent)
 		if err != nil {
 			return err
 		}
 		var todo []job
 		for n := range o.attempts {
 			for _, j := range tasks {
-				j.n, j.label, j.model, j.crush = n, label, m, crush
+				j.n, j.label, j.model = n, label, m
 				a, err := results.Read(results.Path(o.dir, label, j.suite, j.task.Name, n))
 				if err == nil && a.Status != results.Infra && a.Digest == digest(*j.task) && a.Limits == o.lim {
 					continue
@@ -279,21 +277,13 @@ func run(ctx context.Context, o options, labels []string) error {
 			live = results.LivePath(o.dir, l)
 			_ = results.Save(live, l)
 		}
-		var a results.Attempt
-		if j.crush {
-			a = player.PlayCrush(ctx, j.model, j.task, o.lim, strings.TrimSuffix(path, ".json")+".db", show)
-		} else {
-			a = player.Play(ctx, j.model, j.task, o.lim, show)
-		}
+		a := player.Play(ctx, j.model, j.task, o.lim, strings.TrimSuffix(path, ".json")+".db", show)
 		_ = os.Remove(live)
 		if ctx.Err() != nil {
 			return
 		}
 		a.Label, a.Suite, a.N, a.Model, a.Provider, a.Limits = j.label, j.suite, j.n, j.model.ID, j.model.Provider, o.lim
-		a.Digest, a.Image, a.Harness, a.At = digest(*j.task), image, "go "+strings.TrimSpace(string(rev)), time.Now().Unix()
-		if j.crush {
-			a.Harness += ", " + sandbox.CrushVersion(ctx)
-		}
+		a.Digest, a.Image, a.Harness, a.At = digest(*j.task), image, strings.TrimSpace(string(rev))+", "+sandbox.CrushVersion(ctx), time.Now().Unix()
 		if err := results.Save(path, a); err != nil {
 			fmt.Fprintln(os.Stderr, "save:", err)
 		}

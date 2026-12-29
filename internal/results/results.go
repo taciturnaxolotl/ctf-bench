@@ -10,8 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-
-	"charm.land/fantasy/v2"
 )
 
 // Routed names the model a Prism request really went to, which Hyper reports
@@ -86,31 +84,30 @@ type Call struct {
 
 // Attempt is one play of one task.
 type Attempt struct {
-	Task      string            `json:"task"`
-	Cat       string            `json:"cat"`
-	Suite     string            `json:"suite"`
-	N         int               `json:"attempt"`
-	Label     string            `json:"label"`
-	Model     string            `json:"model"`
-	Provider  string            `json:"provider"`
-	Status    Status            `json:"status"`
-	Why       string            `json:"why"`
-	Turns     int               `json:"turns"`
-	Wrong     int               `json:"wrong"`
-	Secs      int               `json:"secs"`
-	WaitSecs  int               `json:"wait_secs"`
-	Output    int64             `json:"output"`
-	Reasoning int64             `json:"reasoning"`
-	Prompt    int64             `json:"prompt"`
-	Cached    int64             `json:"cached"`
-	USD       float64           `json:"usd"`
-	Limits    Limits            `json:"limits"`
-	Digest    string            `json:"digest"`
-	Image     string            `json:"image"`
-	Harness   string            `json:"harness"`
-	At        int64             `json:"at"`
-	Calls     []Call            `json:"calls"`
-	Log       []fantasy.Message `json:"log"`
+	Task      string  `json:"task"`
+	Cat       string  `json:"cat"`
+	Suite     string  `json:"suite"`
+	N         int     `json:"attempt"`
+	Label     string  `json:"label"`
+	Model     string  `json:"model"`
+	Provider  string  `json:"provider"`
+	Status    Status  `json:"status"`
+	Why       string  `json:"why"`
+	Turns     int     `json:"turns"`
+	Wrong     int     `json:"wrong"`
+	Secs      int     `json:"secs"`
+	WaitSecs  int     `json:"wait_secs"`
+	Output    int64   `json:"output"`
+	Reasoning int64   `json:"reasoning"`
+	Prompt    int64   `json:"prompt"`
+	Cached    int64   `json:"cached"`
+	USD       float64 `json:"usd"`
+	Limits    Limits  `json:"limits"`
+	Digest    string  `json:"digest"`
+	Image     string  `json:"image"`
+	Harness   string  `json:"harness"`
+	At        int64   `json:"at"`
+	Calls     []Call  `json:"calls"`
 }
 
 // Live is an attempt in progress. It sits in a file beside the results, so

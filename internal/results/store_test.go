@@ -11,7 +11,7 @@ import (
 func TestStoreFollowsFiles(t *testing.T) {
 	dir := t.TempDir()
 	a := Attempt{
-		Label: "m@crush", Suite: "s", Task: "t", Cat: "pwn", Status: Failed, Why: "gave up", Turns: 3, Output: 70, USD: 0.25, At: 5, Limits: Limits{1, 2, 3},
+		Label: "m", Suite: "s", Task: "t", Cat: "pwn", Status: Failed, Why: "gave up", Turns: 3, Output: 70, USD: 0.25, At: 5, Limits: Limits{1, 2, 3},
 		Calls: []Call{{At: 1, FirstMS: 10, MS: 1010, Output: 51, Served: "x"}, {At: 2, Error: "HTTP 503"}},
 	}
 	path := Path(dir, a.Label, a.Suite, a.Task, 0)

@@ -3,7 +3,6 @@ module github.com/taciturnaxolotl/ctf-bench
 go 1.27.5
 
 require (
-	charm.land/fantasy/v2 v2.0.0-20261222200816-0c0b8c98bb92
 	github.com/BurntSushi/toml v1.6.0
 	github.com/hashicorp/yamux v0.1.2
 	modernc.org/sqlite v1.64.0
