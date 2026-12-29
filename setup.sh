@@ -32,7 +32,14 @@ arch=$(docker version -f '{{.Server.Arch}}')
 export CGO_ENABLED=0 GOOS=linux GOARCH="$arch"
 go build -trimpath -o bin/boxlink ./cmd/boxlink
 src=${CRUSH_SRC:-src/crush}
-[ -d "$src" ] || git clone -q --depth 1 https://github.com/charmbracelet/crush "$src"
+# A fixed commit, so two installs play with the same Crush. CRUSH_SRC uses your
+# own checkout as it is.
+if [ -z "${CRUSH_SRC:-}" ]; then
+	[ -d "$src" ] || git clone -q --filter=blob:none https://github.com/charmbracelet/crush "$src"
+	ref=${CRUSH_REF:-0b735692d9d0935f3b2e6695cf4dd52a8c958224}
+	git -C "$src" cat-file -e "$ref^{commit}" 2>/dev/null || git -C "$src" fetch -q origin
+	git -C "$src" checkout -q "$ref"
+fi
 out=$PWD/bin/crush
 (cd "$src" && GOEXPERIMENT=greenteagc go build -trimpath -o "$out" .)
 unset CGO_ENABLED GOOS GOARCH
