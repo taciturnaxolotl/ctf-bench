@@ -1,12 +1,14 @@
 # ctf-bench
 
-How well does a language model do hands-on security work? Each model gets a shell in a sealed container, a challenge with a hidden flag, and a budget.
+![the live page](.github/images/live.webp)
 
-## Set up
+I wanted to know which models are actually any good at hands-on security work, both on Hyper and on my own laptop. So this gives each one a shell in a sealed container, a challenge with a hidden flag and a budget, and then keeps score :) It can play through [Crush](https://github.com/charmbracelet/crush) or through a tiny built-in agent loop, and it logs the speed, tokens and cost of every request along the way.
+
+## Quick Start
 
 You need Docker, Go 1.27+ and Python 3. The sandbox image is about 5 GB and takes 10 minutes or more to build.
 
-```sh
+```bash
 ./setup.sh                                  # sandbox image, Crush and the runner
 ./ctf-bench check -suite demo               # prove the challenges are solvable
 ```
@@ -15,10 +17,10 @@ You need Docker, Go 1.27+ and Python 3. The sandbox image is about 5 GB and take
 
 Then copy `models.example.toml` to `models.toml` and add your model. Any OpenAI-style server works, such as LM Studio, Ollama, llama.cpp or Splash.
 
-## Use
+## Usage
 
-```sh
-./ctf-bench run -suite demo my-model@crush   # run it again to resume
+```bash
+./ctf-bench run -suite demo my-model@crush             # run it again to resume
 ./ctf-bench run -suite demo -attempts 3 my-model@crush
 ./ctf-bench serve                                     # live page at http://127.0.0.1:8377
 ./ctf-bench report
@@ -52,7 +54,7 @@ Attempts played under different `-turns`, `-tokens` or `-reply` limits are never
 
 This repo holds the harness and a small `demo` suite. Real challenges live in packs, so answers stay out of public view. A pack is any folder in `packs/` with this layout:
 
-```
+```text
 packs/my-pack/suites/my-suite.json
 ```
 
@@ -72,3 +74,17 @@ A suite is a JSON object of tasks by name:
 | `prompt_style` | `bare` leaves out any mention of a CTF |
 
 `packs/demo/build.py` is a short example that builds one.
+
+The canonical repo for this is hosted on tangled over at [`dunkirk.sh/ctf-bench`](https://tangled.org/dunkirk.sh/ctf-bench)
+
+<p align="center">
+    <img src="https://raw.githubusercontent.com/taciturnaxolotl/carriage/main/.github/images/line-break.svg" />
+</p>
+
+<p align="center">
+    <i><code>&copy; 2026-present <a href="https://dunkirk.sh">Kieran Klukas</a></code></i>
+</p>
+
+<p align="center">
+    <a href="https://tangled.org/dunkirk.sh/ctf-bench/blob/main/LICENSE.md"><img src="https://img.shields.io/static/v1.svg?style=for-the-badge&label=License&message=MIT&logoColor=d9e0ee&colorA=363a4f&colorB=b7bdf8"/></a>
+</p>
