@@ -48,10 +48,17 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
+	if err := command(os.Args[1], os.Args[2:]); err != nil {
+		fmt.Fprintln(os.Stderr, "ctf-bench:", err)
+		os.Exit(1)
+	}
+}
+
+func command(name string, args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	var o options
-	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
+	fs := flag.NewFlagSet(name, flag.ExitOnError)
 	fs.StringVar(&o.suites, "suite", "", "comma-separated suites")
 	fs.StringVar(&o.only, "only", "", "regexp of task names")
 	fs.StringVar(&o.dir, "runs", "runs", "results directory")
@@ -61,33 +68,26 @@ func main() {
 	fs.IntVar(&o.lim.Turns, "turns", results.DefaultLimits.Turns, "model calls per attempt")
 	fs.IntVar(&o.lim.Tokens, "tokens", results.DefaultLimits.Tokens, "output tokens per attempt")
 	fs.IntVar(&o.lim.Reply, "reply", results.DefaultLimits.Reply, "output tokens per reply")
-	_ = fs.Parse(os.Args[2:])
-	var err error
-	switch os.Args[1] {
+	_ = fs.Parse(args)
+	switch name {
 	case "image":
 		cmd := exec.CommandContext(ctx, "docker", "build", "-t", sandbox.Image, "image")
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		err = cmd.Run()
+		return cmd.Run()
 	case "check":
-		err = check(ctx, o)
+		return check(ctx, o)
 	case "run":
-		err = run(ctx, o, fs.Args())
+		return run(ctx, o, fs.Args())
 	case "report":
-		err = report(o, fs.Args())
+		return report(o, fs.Args())
 	case "calls":
-		err = calls(o, fs.Args())
+		return calls(o, fs.Args())
 	case "serve":
-		err = web.Serve(ctx, o.addr, o.dir)
+		return web.Serve(ctx, o.addr, o.dir)
 	case "compare":
-		err = compare(o, fs.Args())
-	default:
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
+		return compare(o, fs.Args())
 	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "ctf-bench:", err)
-		os.Exit(1)
-	}
+	return fmt.Errorf("no command %q\n\n%s", name, usage)
 }
 
 type job struct {
@@ -260,7 +260,7 @@ func run(ctx context.Context, o options, labels []string) error {
 			} else {
 				a = player.Play(ctx, m, j.task, o.lim, show)
 			}
-			defer os.Remove(live)
+			_ = os.Remove(live)
 			if ctx.Err() != nil {
 				return
 			}
@@ -354,12 +354,12 @@ func report(o options, named []string) error {
 		return err
 	}
 	type row struct {
-		label              string
-		iv                 results.Interval
-		tasks, n, blocked  int
-		infra, turns, secs int
-		tokens             int64
-		usd                float64
+		label             string
+		iv                results.Interval
+		tasks, n, blocked int
+		infra, secs       int
+		tokens            int64
+		usd               float64
 	}
 	var rows []row
 	for _, l := range labels {

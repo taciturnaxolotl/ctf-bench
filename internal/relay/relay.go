@@ -155,7 +155,8 @@ func (r *Relay) chat(w http.ResponseWriter, req *http.Request) {
 		body["stream_options"] = json.RawMessage(`{"include_usage":true}`)
 	}
 	var most int
-	if json.Unmarshal(body["max_tokens"], &most); most == 0 || most > r.lim.Reply {
+	_ = json.Unmarshal(body["max_tokens"], &most)
+	if most == 0 || most > r.lim.Reply {
 		body["max_tokens"], _ = json.Marshal(r.lim.Reply)
 		delete(body, "max_completion_tokens")
 	}
