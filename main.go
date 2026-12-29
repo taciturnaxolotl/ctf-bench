@@ -344,6 +344,7 @@ func run(ctx context.Context, o options, labels []string) error {
 		_ = results.Save(queuePath, queue)
 	}
 	started(nil, "", 0)
+	began := time.Now().Unix()
 	play := func(j job) {
 		if ctx.Err() != nil {
 			return
@@ -355,6 +356,10 @@ func run(ctx context.Context, o options, labels []string) error {
 			l.Label, l.Model, l.Suite, l.N, l.PID, l.Provider, l.Held = j.label, j.model.ID, j.suite, j.n, os.Getpid(), j.model.Provider, held
 			live = results.LivePath(o.dir, l)
 			_ = results.Save(live, l)
+		}
+		// Another run may have played it while this one was waiting.
+		if a, err := results.Read(path); err == nil && a.At >= began && a.Status != results.Infra && a.Digest == digest(*j.task) && a.Under(o.lim) && a.Changed(version[j.model.Agent()], j.model.EffortName()) == "" {
+			return
 		}
 		if err := ledgers[j.model.Provider].Start(held, func() {
 			show(results.Live{Agent: j.model.Agent(), Task: j.task.Name, Started: time.Now().UnixMilli(), Limits: o.lim, Doing: "starting", Calls: []results.Call{}})
