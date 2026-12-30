@@ -112,7 +112,7 @@ func Start(ctx context.Context, t *Task) (_ *Box, err error) {
 			b.Close()
 		}
 	}()
-	if _, err = must(ctx, "start", nil, "run", "-d", "--rm", "--name", b.name, "--network", "none", "--memory", "2g",
+	if _, err = must(ctx, "start", nil, "run", "-d", "--rm", "--init", "--name", b.name, "--network", "none", "--memory", "2g",
 		"--pids-limit", "300", "-u", "0", "-v", bin+":/opt/bench:ro", image, "sleep", "43200"); err != nil {
 		return nil, err
 	}
