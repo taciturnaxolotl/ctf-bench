@@ -48,3 +48,22 @@ func TestCrushIsToldWhetherTheModelSees(t *testing.T) {
 		}
 	}
 }
+
+func TestCutOffIsNotGivingUp(t *testing.T) {
+	long, stop := results.Call{Finish: "length", Output: 64000}, results.Call{Finish: "stop", Output: 90}
+	for _, c := range []struct {
+		calls []results.Call
+		want  bool
+	}{
+		{[]results.Call{stop, long}, true},
+		{[]results.Call{long, {Error: "HTTP 429"}}, true},
+		{[]results.Call{{Finish: "max_tokens", Output: 64000}}, true},
+		{[]results.Call{long, stop}, false},
+		{[]results.Call{stop, {Finish: "max_tokens", Output: 16}}, false},
+		{nil, false},
+	} {
+		if got := cutOff(c.calls); got != c.want {
+			t.Errorf("%+v: got %v", c.calls, got)
+		}
+	}
+}

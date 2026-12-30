@@ -70,6 +70,17 @@ func refusal(calls []results.Call) (results.Call, bool) {
 	return results.Call{}, false
 }
 
+// cutOff reports whether the last reply that finished hit its length limit, so
+// the model ran out of room instead of stopping.
+func cutOff(calls []results.Call) bool {
+	for _, c := range slices.Backward(calls) {
+		if c.Finish != "" {
+			return c.Cut()
+		}
+	}
+	return false
+}
+
 func refused(calls []results.Call) bool {
 	_, ok := refusal(calls)
 	return ok
@@ -200,6 +211,9 @@ for i in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:47811/v1/models &&
 	rel.Snapshot(&r)
 	if last, ok := refusal(r.Calls); ok && r.Status == results.Failed && r.Why == "gave up" {
 		r.Status, r.Why = results.Blocked, cmp.Or(last.Error, "refused")
+	}
+	if r.Status == results.Failed && r.Why == "gave up" && cutOff(r.Calls) {
+		r.Why = "reply limit"
 	}
 	r.Secs = int(time.Since(start).Seconds())
 	if m.Claude {

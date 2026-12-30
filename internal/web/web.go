@@ -145,6 +145,7 @@ type model struct {
 	WriteMS int64            `json:"write_ms"`
 	WaitMS  int64            `json:"wait_ms"`
 	ToolMS  int64            `json:"tool_ms"`
+	Cut     int              `json:"cut"`    // Replies that hit the length limit.
 	Served  map[string]int   `json:"served"` // Requests by the model that answered.
 
 	speeds, firsts []float64
@@ -154,6 +155,9 @@ func (m *model) add(calls []results.Call) {
 	for _, c := range calls {
 		m.Output, m.Prompt, m.Cached, m.USD = m.Output+c.Output, m.Prompt+c.Prompt, m.Cached+c.Cached, m.USD+c.USD
 		m.ToolMS += c.ToolMS
+		if c.Cut() {
+			m.Cut++
+		}
 		if c.FirstMS == 0 || c.Finish == "" {
 			continue
 		}
