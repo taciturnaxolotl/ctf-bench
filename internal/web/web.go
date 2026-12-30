@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/taciturnaxolotl/ctf-bench/internal/probe"
+	"github.com/taciturnaxolotl/ctf-bench/internal/progress"
 	"github.com/taciturnaxolotl/ctf-bench/internal/results"
 	"github.com/taciturnaxolotl/ctf-bench/internal/transcript"
 )
@@ -128,8 +129,10 @@ type model struct {
 	Tasks   int              `json:"tasks"`
 	Alone   *probe.Speed     `json:"alone,omitempty"` // Speed with nothing else running.
 	Refusal map[string]int   `json:"refusal,omitempty"`
-	Setups  []string         `json:"setups"`  // Agent versions and efforts played with.
-	Partial bool             `json:"partial"` // Has not played every challenge others have.
+	Credit  *float64         `json:"credit,omitempty"` // Mean partial credit, once every attempt has it.
+	Causes  map[string]int   `json:"causes,omitempty"` // Why attempts failed, by label.
+	Setups  []string         `json:"setups"`           // Agent versions and efforts played with.
+	Partial bool             `json:"partial"`          // Has not played every challenge others have.
 	Played  []played         `json:"played"`
 	Rerun   int              `json:"rerun"`
 	Running int              `json:"running"`
@@ -205,7 +208,7 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 // fingerprint changes when any result or live file does.
 func (s *server) fingerprint() string {
 	h := fnv.New64a()
-	for _, glob := range []string{"*/*/*.json", "*/*.json", ".live/*.json", ".queue/*.json"} {
+	for _, glob := range []string{"*/*/*.json", "*/*.json", ".progress/*/*/*.json", ".live/*.json", ".queue/*.json"} {
 		paths, _ := filepath.Glob(filepath.Join(s.dir, glob))
 		for _, p := range paths {
 			if info, err := os.Stat(p); err == nil {
@@ -259,9 +262,43 @@ func (s *server) attempt(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Agent, a.Effort = a.Setup()
 	a.Calls = nil
+	var grade *progress.Grade
+	if g, ok := progress.Read(s.dir, a); ok && a.Status != results.Solved {
+		grade = &g
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{"attempt": a, "steps": steps})
+	_ = json.NewEncoder(w).Encode(map[string]any{"attempt": a, "steps": steps, "grade": grade})
+}
+
+// credit is the mean partial credit over challenges, and why attempts failed.
+// It is nil until every attempt is graded, so it is never a mix.
+func (s *server) credit(all []results.Attempt) (*float64, map[string]int) {
+	sums, n, causes := map[string]float64{}, map[string]float64{}, map[string]int{}
+	for _, a := range all {
+		if a.Status == results.Infra {
+			continue
+		}
+		v, ok := progress.Score(s.dir, a)
+		if !ok {
+			return nil, nil
+		}
+		k := a.Suite + "/" + a.Task
+		sums[k] += v
+		n[k]++
+		if g, ok := progress.Read(s.dir, a); ok && a.Status == results.Failed {
+			causes[g.Cause]++
+		}
+	}
+	if len(n) == 0 {
+		return nil, nil
+	}
+	total := 0.0
+	for k := range n {
+		total += sums[k] / n[k]
+	}
+	total /= float64(len(n))
+	return &total, causes
 }
 
 // together moves the same model in another harness up beside its best placed
@@ -351,6 +388,7 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 			m.Tasks, m.Score = len(rates), results.Mean(rates)
 		}
 		m.Partial = m.Tasks < len(tasks)
+		m.Credit, m.Causes = s.credit(groups[label])
 		if v, ok := probe.Load[probe.Speed](s.dir, label, "speed"); ok {
 			m.Alone = &v
 		}
