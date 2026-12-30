@@ -90,6 +90,25 @@ func Under(all []Attempt, lim Limits) (keep []Attempt, dropped int) {
 	return keep, len(all) - len(keep)
 }
 
+// Within rescores attempts as if the token limit had been lower. A solve that
+// needed more becomes a failure, and usage is cut to the limit.
+func Within(all []Attempt, tokens int64) []Attempt {
+	out := make([]Attempt, len(all))
+	for i, a := range all {
+		if a.Output > tokens {
+			part := float64(tokens) / float64(a.Output)
+			a.USD *= part
+			a.Secs, a.WaitSecs = int(float64(a.Secs)*part), int(float64(a.WaitSecs)*part)
+			a.Output = tokens
+			if a.Status != Infra {
+				a.Status, a.Why = Failed, "token limit"
+			}
+		}
+		out[i] = a
+	}
+	return out
+}
+
 // Speed is tokens per second, or 0 when it cannot be measured: short replies
 // arrive in one burst.
 func (c Call) Speed() float64 {

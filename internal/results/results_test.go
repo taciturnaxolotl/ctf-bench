@@ -96,3 +96,14 @@ func TestLeftAddsLanesThatShareAServerAndNotOthers(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestWithinDropsSolvesThatNeededMore(t *testing.T) {
+	in := []Attempt{{Status: Solved, Output: 100, USD: 1}, {Status: Solved, Output: 400, USD: 4, Secs: 40}, {Status: Blocked, Output: 5}}
+	got := Within(in, 100)
+	if got[0].Status != Solved || got[0].USD != 1 || got[1].Status != Failed || got[1].USD != 1 || got[1].Secs != 10 || got[2].Status != Blocked {
+		t.Fatalf("%+v", got)
+	}
+	if in[1].Status != Solved {
+		t.Fatal("changed the saved attempts")
+	}
+}

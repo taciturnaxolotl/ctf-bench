@@ -35,7 +35,7 @@ import (
 const usage = `ctf-bench image                                      build the sandbox
 ctf-bench check   -suite a,b                         prove every challenge is solvable
 ctf-bench run     -suite a,b [-attempts 3] MODEL...  play; run again to resume
-ctf-bench report  [-suite a,b] [MODEL...]            scores with 95% intervals
+ctf-bench report  [-suite a,b] [-within N] [MODEL...]  scores with 95% intervals, or as if N tokens were the limit
 ctf-bench compare [-suite a,b] MODEL MODEL           paired comparison
 ctf-bench calls   [-suite a,b] [MODEL...]            every model request as CSV, for graphs
 ctf-bench speed   MODEL...                            speed, one request at a time
@@ -47,6 +47,7 @@ type options struct {
 	suites, only, dir, addr string
 	jobs, attempts          int
 	replay                  bool
+	within                  int
 	lim                     results.Limits
 }
 
@@ -76,6 +77,7 @@ func command(name string, args []string) error {
 	fs.IntVar(&o.lim.Tokens, "tokens", results.DefaultLimits.Tokens, "output tokens per attempt")
 	fs.IntVar(&o.lim.Reply, "reply", results.DefaultLimits.Reply, "output tokens per reply")
 	fs.IntVar(&o.lim.Minutes, "minutes", results.DefaultLimits.Minutes, "minutes per attempt, 0 for no limit")
+	fs.IntVar(&o.within, "within", 0, "count only solves that took at most this many output tokens")
 	fs.BoolVar(&o.replay, "replay", false, "replace attempts played with another agent version or effort")
 	_ = fs.Parse(args)
 	switch name {
@@ -495,6 +497,9 @@ func (o options) scored(named []string) (map[string][]results.Attempt, []string,
 	total := 0
 	for l, all := range by {
 		keep, dropped := results.Under(all, o.lim)
+		if o.within > 0 {
+			keep = results.Within(keep, int64(o.within))
+		}
 		by[l] = keep
 		total += dropped
 	}
