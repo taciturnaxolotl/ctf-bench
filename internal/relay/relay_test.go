@@ -231,3 +231,17 @@ func TestHourLongCacheWritesCostMore(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+func TestOtherWaysToWriteTheFlagCount(t *testing.T) {
+	r, s, stopped := setup(t, reply, results.Limits{Turns: 9, Tokens: 1000, Reply: 100})
+	r.Also = []string{"flag{x.00}"}
+	var a results.Attempt
+	post(t, s.URL+"/submit", "flag{x.0}")
+	if r.Snapshot(&a); a.Status == results.Solved || a.Wrong != 1 {
+		t.Fatalf("%+v", a)
+	}
+	post(t, s.URL+"/submit", "flag{x.00}")
+	if r.Snapshot(&a); a.Status != results.Solved || !*stopped {
+		t.Fatalf("%+v", a)
+	}
+}

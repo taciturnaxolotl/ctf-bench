@@ -32,6 +32,7 @@ type Task struct {
 	Prompt      string            `json:"prompt" toml:"prompt"`
 	PromptStyle string            `json:"prompt_style,omitempty" toml:"prompt_style"`
 	Flag        string            `json:"flag" toml:"flag"`
+	Also        []string          `json:"-" toml:"also"` // Other ways to write the flag that count.
 	Image       string            `json:"image,omitempty" toml:"image"`
 	Files       map[string][]byte `json:"files" toml:"-"`
 	Root        map[string][]byte `json:"root" toml:"-"`

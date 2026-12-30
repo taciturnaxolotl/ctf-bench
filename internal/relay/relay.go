@@ -13,6 +13,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,8 @@ type Relay struct {
 	lim    results.Limits
 	change func()
 	stop   context.CancelFunc
+	// Also holds other ways to write the flag that count.
+	Also []string
 	// Spend records what each request cost.
 	Spend func(usd float64)
 
@@ -124,7 +127,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 func (r *Relay) submit(w http.ResponseWriter, req *http.Request) {
 	body, _ := io.ReadAll(io.LimitReader(req.Body, 4096))
-	if strings.TrimSpace(string(body)) == r.flag {
+	if got := strings.TrimSpace(string(body)); got == r.flag || slices.Contains(r.Also, got) {
 		fmt.Fprintln(w, "Correct.")
 		r.decide(results.Solved, "solved")
 		return

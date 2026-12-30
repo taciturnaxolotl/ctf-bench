@@ -142,7 +142,7 @@ func Play(ctx context.Context, m *provider.Model, t *sandbox.Task, lim results.L
 		show(results.Live{Agent: m.Agent(), Task: t.Name, Started: start.UnixMilli(), Turns: a.Turns, Limits: lim, Doing: "working", Output: a.Output, USD: a.USD, Calls: a.Calls})
 	}
 	rel = relay.New(m, t.Flag, lim, change, stop)
-	rel.Spend = tab.Spend
+	rel.Spend, rel.Also = tab.Spend, t.Also
 	change()
 	go rel.Watch(ctx, start, 5*time.Second)
 
