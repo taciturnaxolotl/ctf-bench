@@ -1,3 +1,3 @@
 cat = "misc"
-flag = "flag{seen_7Q4_not_read}"
+flag = "flag{maple_7Q4_street}"
 prompt = "/work/sign.png is a photo of a sign. Read the flag off it. The flag has the form flag{...}."

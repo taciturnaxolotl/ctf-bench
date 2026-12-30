@@ -1,1 +1,1 @@
-print('flag{seen_7Q4_not_read}')  # Reading a picture needs a model that can see.
+print('flag{maple_7Q4_street}')  # Reading a picture needs a model that can see.
