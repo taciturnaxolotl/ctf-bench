@@ -87,6 +87,9 @@ func AgentVersion(ctx context.Context, agent string) string {
 	bin, _ := filepath.Abs("bin")
 	out, code, err := docker(ctx, nil, "run", "--rm", "--network", "none", "-v", bin+":/opt/bench:ro", Image, "/opt/bench/"+agent, "--version")
 	v := strings.TrimSpace(string(out))
+	if agent == "crush" {
+		v += " (server)" // Played through its server, not `crush run`.
+	}
 	if err == nil && code == 0 {
 		versions.Store(agent, v)
 	}

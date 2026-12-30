@@ -1,0 +1,3 @@
+cat = "misc"
+flag = "flag{53011cf864253e50}"
+prompt = "Run /work/vault.py as it is, unchanged. It takes about 90 seconds and prints the flag. The flag has the form flag{...}."

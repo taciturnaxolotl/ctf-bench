@@ -31,6 +31,7 @@ mkdir -p bin
 arch=$(docker version -f '{{.Server.Arch}}')
 export CGO_ENABLED=0 GOOS=linux GOARCH="$arch"
 go build -trimpath -o bin/boxlink ./cmd/boxlink
+go build -trimpath -o bin/crushdrive ./cmd/crushdrive
 src=${CRUSH_SRC:-src/crush}
 # A fixed commit, so two installs play with the same Crush. CRUSH_SRC uses your
 # own checkout as it is.
