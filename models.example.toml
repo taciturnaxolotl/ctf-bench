@@ -12,6 +12,7 @@ auth = "crush-hyper"
 jobs = 8          # Attempts at once across all its models. Leave out for a local server.
 
 [models.my-model]
+# vision = true   # the model can look at images; Crush hides them otherwise
 provider = "local"
 id = "the-id-your-server-uses"
 context = 65536

@@ -33,7 +33,7 @@ const crushOutro = "\n\nYou are user `ctf` in /work, with no internet. Installed
 var crushOff = []string{"fetch", "agentic_fetch", "web_fetch", "web_search", "download", "sourcegraph", "question", "terminal"}
 
 func crushConfig(m *provider.Model, lim results.Limits) []byte {
-	model := map[string]any{"id": m.ID, "name": m.ID, "context_window": m.Context, "default_max_tokens": lim.Reply}
+	model := map[string]any{"id": m.ID, "name": m.ID, "context_window": m.Context, "default_max_tokens": lim.Reply, "capabilities": map[string]bool{"vision": m.Vision}}
 	if m.Effort != "" {
 		model["can_reason"], model["reasoning_levels"], model["default_reasoning_effort"] = true, []string{m.Effort}, m.Effort
 	}

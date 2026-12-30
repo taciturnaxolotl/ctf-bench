@@ -57,6 +57,8 @@ type Config struct {
 		Serve string `toml:"serve"`
 		// CacheWarming has Crush keep the prompt cache alive during long commands.
 		CacheWarming bool `toml:"cache_warming"`
+		// Vision says the model can look at images. Crush hides them otherwise.
+		Vision bool `toml:"vision"`
 		// Price is for providers that do not send a cost with each reply.
 		Price Price `toml:"price"`
 	} `toml:"models"`
@@ -88,7 +90,7 @@ type Model struct {
 	Login                       bool // The key is a Claude Code login from `claude setup-token`.
 	Price                       Price
 	Serve                       string
-	CacheWarming                bool
+	CacheWarming, Vision        bool
 	url                         string
 	auth                        func(context.Context, *http.Request) error
 	cap                         float64
@@ -151,7 +153,7 @@ func New(c Config, label string, spent float64) (*Model, error) {
 	}
 	return &Model{
 		Label: label, ID: m.ID, Provider: m.Provider, Effort: m.Effort, Jobs: m.Jobs, Context: m.Context,
-		url: p.URL, auth: auth, cap: m.Cap, spent: spent, Anthropic: p.API == "anthropic", Claude: m.Agent == "claude", Login: p.Auth == "claude-login", Price: m.Price, Serve: m.Serve, CacheWarming: m.CacheWarming,
+		url: p.URL, auth: auth, cap: m.Cap, spent: spent, Anthropic: p.API == "anthropic", Claude: m.Agent == "claude", Login: p.Auth == "claude-login", Price: m.Price, Serve: m.Serve, CacheWarming: m.CacheWarming, Vision: m.Vision,
 	}, nil
 }
 
