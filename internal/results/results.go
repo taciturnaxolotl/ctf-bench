@@ -109,10 +109,10 @@ func Within(all []Attempt, tokens int64) []Attempt {
 	return out
 }
 
-// Cut reports whether the reply hit its length limit. A request that only
-// warms the cache always does, so it does not count.
+// Cut reports whether the reply hit its length limit. Session titles and
+// requests that only warm the cache ask for a few tokens, so they do not count.
 func (c Call) Cut() bool {
-	return (c.Finish == "length" || c.Finish == "max_tokens") && c.Output > 16
+	return (c.Finish == "length" || c.Finish == "max_tokens") && c.Output > 100
 }
 
 // Speed is tokens per second, or 0 when it cannot be measured: short replies

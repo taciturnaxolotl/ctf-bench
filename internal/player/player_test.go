@@ -60,6 +60,7 @@ func TestCutOffIsNotGivingUp(t *testing.T) {
 		{[]results.Call{{Finish: "max_tokens", Output: 64000}}, true},
 		{[]results.Call{long, stop}, false},
 		{[]results.Call{stop, {Finish: "max_tokens", Output: 16}}, false},
+		{[]results.Call{{Finish: "length", Output: 40}}, false},
 		{nil, false},
 	} {
 		if got := cutOff(c.calls); got != c.want {
