@@ -167,6 +167,9 @@ func (r *Relay) budget() (results.Status, string) {
 	return "", ""
 }
 
+// warmTokens is the most output Crush asks for when it only warms the cache.
+const warmTokens = 16
+
 func (r *Relay) chat(w http.ResponseWriter, req *http.Request) {
 	var body map[string]json.RawMessage
 	raw, err := io.ReadAll(io.LimitReader(req.Body, 64<<20))
@@ -206,7 +209,9 @@ func (r *Relay) chat(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r.mu.Lock()
-	if len(tools) > 0 { // Titles and summaries are not turns.
+	// Titles and summaries have no tools, and a request that only keeps the
+	// cache warm asks for next to nothing. Neither is a turn.
+	if len(tools) > 0 && (most == 0 || most > warmTokens) {
 		r.turns++
 	}
 	if n := len(r.calls); n > 0 && !r.lastAt.IsZero() {

@@ -50,7 +50,7 @@ func crushConfig(m *provider.Model, lim results.Limits) []byte {
 		"models": map[string]any{"large": pick, "small": pick},
 		"options": map[string]any{
 			"disable_default_providers": true, "disable_provider_auto_update": true, "disable_metrics": true,
-			"request_timeout": 0, "disabled_tools": crushOff,
+			"request_timeout": 0, "disabled_tools": crushOff, "cache_warming": m.CacheWarming,
 		},
 	})
 	return data

@@ -16,6 +16,9 @@ type usage struct {
 	Write  *int64 `json:"cache_creation_input_tokens"`
 	Read   *int64 `json:"cache_read_input_tokens"`
 	Output *int64 `json:"output_tokens"`
+	Kept   struct {
+		Hour *int64 `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
 	Detail struct {
 		Thinking int64 `json:"thinking_tokens"`
 	} `json:"output_tokens_details"`
@@ -29,9 +32,9 @@ type details struct {
 // messages follows one reply from the Anthropic Messages API. Its token counts
 // arrive in pieces, and later ones replace earlier ones.
 type messages struct {
-	price                    provider.Price
-	category                 string
-	input, write, hit, wrote int64
+	price                          provider.Price
+	category                       string
+	input, write, hour, hit, wrote int64
 }
 
 // read updates a call from one event or a whole reply.
@@ -78,7 +81,7 @@ func (m *messages) read(c *results.Call, data []byte, start time.Time) {
 		if u == nil {
 			continue
 		}
-		for to, from := range map[*int64]*int64{&m.input: u.Input, &m.write: u.Write, &m.hit: u.Read, &m.wrote: u.Output} {
+		for to, from := range map[*int64]*int64{&m.input: u.Input, &m.write: u.Write, &m.hour: u.Kept.Hour, &m.hit: u.Read, &m.wrote: u.Output} {
 			if from != nil {
 				*to = *from
 			}
@@ -86,7 +89,7 @@ func (m *messages) read(c *results.Call, data []byte, start time.Time) {
 		c.Reasoning = max(c.Reasoning, u.Detail.Thinking)
 	}
 	c.Prompt, c.Cached, c.Output = m.input+m.write+m.hit, m.hit, m.wrote
-	c.USD = (float64(m.input)*m.price.Input + float64(m.write)*m.price.CacheWrite + float64(m.hit)*m.price.CacheRead + float64(m.wrote)*m.price.Output) / 1e6
+	c.USD = (float64(m.input)*m.price.Input + float64(m.write-m.hour)*m.price.CacheWrite + float64(m.hour)*m.price.CacheWriteHour + float64(m.hit)*m.price.CacheRead + float64(m.wrote)*m.price.Output) / 1e6
 	switch m.category { // Not billed if nothing was written.
 	case "cyber", "cryptanalysis", "general_harms":
 		if c.Output == 0 {

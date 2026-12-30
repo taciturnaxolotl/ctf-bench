@@ -55,6 +55,8 @@ type Config struct {
 		// Serve is a shell command that runs the model's server. With it, the
 		// server is up only while the model plays.
 		Serve string `toml:"serve"`
+		// CacheWarming has Crush keep the prompt cache alive during long commands.
+		CacheWarming bool `toml:"cache_warming"`
 		// Price is for providers that do not send a cost with each reply.
 		Price Price `toml:"price"`
 	} `toml:"models"`
@@ -66,6 +68,9 @@ type Price struct {
 	Output     float64 `toml:"output"`
 	CacheRead  float64 `toml:"cache_read"`
 	CacheWrite float64 `toml:"cache_write"`
+	// CacheWriteHour is for entries kept an hour, which Claude Code asks for.
+	// It is twice the input price if not set.
+	CacheWriteHour float64 `toml:"cache_write_1h"`
 }
 
 // Load reads models.toml.
@@ -83,6 +88,7 @@ type Model struct {
 	Login                       bool // The key is a Claude Code login from `claude setup-token`.
 	Price                       Price
 	Serve                       string
+	CacheWarming                bool
 	url                         string
 	auth                        func(context.Context, *http.Request) error
 	cap                         float64
@@ -137,12 +143,15 @@ func New(c Config, label string, spent float64) (*Model, error) {
 	if p.KeyEnv != "" && os.Getenv(p.KeyEnv) == "" {
 		return nil, fmt.Errorf("%s needs %s to be set", label, p.KeyEnv)
 	}
+	if m.Price.CacheWriteHour == 0 {
+		m.Price.CacheWriteHour = 2 * m.Price.Input
+	}
 	if m.Context == 0 {
 		m.Context = 128000
 	}
 	return &Model{
 		Label: label, ID: m.ID, Provider: m.Provider, Effort: m.Effort, Jobs: m.Jobs, Context: m.Context,
-		url: p.URL, auth: auth, cap: m.Cap, spent: spent, Anthropic: p.API == "anthropic", Claude: m.Agent == "claude", Login: p.Auth == "claude-login", Price: m.Price, Serve: m.Serve,
+		url: p.URL, auth: auth, cap: m.Cap, spent: spent, Anthropic: p.API == "anthropic", Claude: m.Agent == "claude", Login: p.Auth == "claude-login", Price: m.Price, Serve: m.Serve, CacheWarming: m.CacheWarming,
 	}, nil
 }
 

@@ -212,3 +212,22 @@ func TestWatchEndsALongAttempt(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 }
+
+func TestWarmingTheCacheIsNotATurn(t *testing.T) {
+	r, s, _ := setup(t, reply, results.Limits{Turns: 9, Tokens: 1000, Reply: 100})
+	post(t, s.URL+"/v1/chat/completions", ask)
+	post(t, s.URL+"/v1/chat/completions", strings.Replace(ask, `"stream"`, `"max_tokens":16,"stream"`, 1))
+	var a results.Attempt
+	if r.Snapshot(&a); a.Turns != 1 || len(a.Calls) != 2 || a.USD != 1 {
+		t.Fatalf("%+v", a)
+	}
+}
+
+func TestHourLongCacheWritesCostMore(t *testing.T) {
+	var c results.Call
+	m := messages{price: provider.Price{Input: 4, Output: 20, CacheRead: 0.2, CacheWrite: 5, CacheWriteHour: 8}}
+	m.read(&c, []byte(`{"type":"message_start","message":{"usage":{"input_tokens":0,"cache_creation_input_tokens":3000000,"cache_creation":{"ephemeral_5m_input_tokens":1000000,"ephemeral_1h_input_tokens":2000000},"output_tokens":0}}}`), time.Now())
+	if c.USD != 21 {
+		t.Fatalf("%+v", c)
+	}
+}
