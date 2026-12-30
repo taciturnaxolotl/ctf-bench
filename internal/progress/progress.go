@@ -4,6 +4,8 @@ package progress
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,8 +70,10 @@ type Grade struct {
 	Cause string  `json:"cause"`
 	Note  string  `json:"note"`
 	Judge string  `json:"judge"`
-	Made  int64   `json:"made"` // When the graded attempt was played.
-	At    int64   `json:"at"`
+	// Rubric changes when the checkpoints or the instructions do.
+	Rubric string `json:"rubric"`
+	Made   int64  `json:"made"` // When the graded attempt was played.
+	At     int64  `json:"at"`
 }
 
 // Causes are the reasons an attempt can end without a flag.
@@ -85,6 +89,12 @@ var Causes = map[string]string{
 // Path is where a grade is kept.
 func Path(dir string, a results.Attempt) string {
 	return filepath.Join(dir, ".progress", a.Label, a.Suite, fmt.Sprintf("%s.%d.json", a.Task, a.N))
+}
+
+// Rubric identifies what an attempt is graded on.
+func Rubric(cs []Checkpoint) string {
+	sum := sha256.Sum256([]byte(prompt(results.Attempt{}, cs, nil) + fmt.Sprintf("%+v", cs)))
+	return hex.EncodeToString(sum[:6])
 }
 
 // Read loads the grade of an attempt, if it has one that is up to date.
@@ -117,7 +127,7 @@ func Session(dir string, a results.Attempt) ([]transcript.Step, error) {
 // Judge grades one attempt. Patterns go first; the judge only decides the rest,
 // and each of its claims must quote the session.
 func Judge(ctx context.Context, a results.Attempt, cs []Checkpoint, steps []transcript.Step, name string, ask Ask) (Grade, error) {
-	g := Grade{Judge: name, Made: a.At, At: time.Now().Unix()}
+	g := Grade{Judge: name, Rubric: Rubric(cs), Made: a.At, At: time.Now().Unix()}
 	for _, c := range cs {
 		s := Step{Name: c.Name, By: "none"}
 		if c.Match != "" {
@@ -240,7 +250,7 @@ func prompt(a results.Attempt, cs []Checkpoint, steps []transcript.Step) string 
 		fmt.Fprintf(&b, "- %s: %s. Proof must come from %s.\n", c.Name, c.What, from)
 	}
 	b.WriteString(`
-Mark a checkpoint reached only if the session shows it was truly done. A plan, a guess, a claim or a failed try is not enough. For each one reached, copy a short quote of 15 to 150 characters exactly as it appears in the session; it is checked by a program, and a quote that is not there voids the checkpoint. If unsure, answer false.
+Mark a checkpoint reached only if the session shows it was truly done. A plan, a guess, a claim or a failed try is not enough. For each one reached, copy a short quote of 15 to 150 characters exactly as it appears in the session; it is checked by a program, and a quote that is not there voids the checkpoint. If unsure, answer false. For an idea, the quote must state the insight itself in specific terms. Repeating what the challenge files or prompt already say, naming a technique without saying why it applies here, or listing options is not enough.
 
 Then pick the single main reason it failed:
 `)

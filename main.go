@@ -463,7 +463,14 @@ func grade(ctx context.Context, o options, named []string) error {
 	var todo []results.Attempt
 	for _, l := range labels {
 		for _, a := range by[l] {
-			if _, ok := progress.Score(o.dir, a); !ok && a.Status != results.Infra && only.MatchString(a.Task) {
+			if a.Status == results.Solved || a.Status == results.Infra || !only.MatchString(a.Task) {
+				continue
+			}
+			cs, err := progress.Load("packs", a.Suite, a.Task)
+			if err != nil {
+				return err
+			}
+			if g, ok := progress.Read(o.dir, a); len(cs) > 0 && (!ok || g.Rubric != progress.Rubric(cs)) {
 				todo = append(todo, a)
 			}
 		}

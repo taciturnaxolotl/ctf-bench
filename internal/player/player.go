@@ -56,9 +56,23 @@ func crushConfig(m *provider.Model, lim results.Limits) []byte {
 	return data
 }
 
-// refused reports whether the last reply was stopped by a safety classifier.
+// refusal finds the reply where a safety classifier ended the work. An agent
+// may still sign off after it, but a later tool call means it carried on.
+func refusal(calls []results.Call) (results.Call, bool) {
+	for _, c := range slices.Backward(calls) {
+		switch c.Finish {
+		case relay.Refused:
+			return c, true
+		case "tool_use", "tool_calls":
+			return c, false
+		}
+	}
+	return results.Call{}, false
+}
+
 func refused(calls []results.Call) bool {
-	return len(calls) > 0 && calls[len(calls)-1].Finish == relay.Refused
+	_, ok := refusal(calls)
+	return ok
 }
 
 // claudeArgs runs the unmodified Claude Code through the relay, which it treats
@@ -184,8 +198,8 @@ for i in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:47811/v1/models &&
 		prompt, more = "Keep going until submit says Correct.", []string{"--continue"}
 	}
 	rel.Snapshot(&r)
-	if r.Status == results.Failed && refused(r.Calls) {
-		r.Status, r.Why = results.Blocked, cmp.Or(r.Calls[len(r.Calls)-1].Error, "refused")
+	if last, ok := refusal(r.Calls); ok && r.Status == results.Failed && r.Why == "gave up" {
+		r.Status, r.Why = results.Blocked, cmp.Or(last.Error, "refused")
 	}
 	r.Secs = int(time.Since(start).Seconds())
 	if m.Claude {
