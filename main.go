@@ -24,7 +24,9 @@ import (
 
 	"github.com/taciturnaxolotl/ctf-bench/internal/player"
 	"github.com/taciturnaxolotl/ctf-bench/internal/probe"
+	"github.com/taciturnaxolotl/ctf-bench/internal/progress"
 	"github.com/taciturnaxolotl/ctf-bench/internal/provider"
+	"github.com/taciturnaxolotl/ctf-bench/internal/relay"
 	"github.com/taciturnaxolotl/ctf-bench/internal/results"
 	"github.com/taciturnaxolotl/ctf-bench/internal/sandbox"
 	"github.com/taciturnaxolotl/ctf-bench/internal/server"
@@ -38,6 +40,7 @@ ctf-bench run     -suite a,b [-attempts 3] MODEL...  play; run again to resume
 ctf-bench report  [-suite a,b] [-within N] [MODEL...]  scores with 95% intervals, or as if N tokens were the limit
 ctf-bench compare [-suite a,b] MODEL MODEL           paired comparison
 ctf-bench calls   [-suite a,b] [MODEL...]            every model request as CSV, for graphs
+ctf-bench progress -judge MODEL [-suite a,b] [MODEL...] partial credit for unsolved attempts
 ctf-bench speed   MODEL...                            speed, one request at a time
 ctf-bench refusal MODEL...                            40 ordinary security questions
 ctf-bench serve   [-addr 127.0.0.1:8377]             live page
@@ -48,6 +51,7 @@ type options struct {
 	jobs, attempts          int
 	replay                  bool
 	within                  int
+	judge                   string
 	lim                     results.Limits
 }
 
@@ -78,6 +82,7 @@ func command(name string, args []string) error {
 	fs.IntVar(&o.lim.Reply, "reply", results.DefaultLimits.Reply, "output tokens per reply")
 	fs.IntVar(&o.lim.Minutes, "minutes", results.DefaultLimits.Minutes, "minutes per attempt, 0 for no limit")
 	fs.IntVar(&o.within, "within", 0, "count only solves that took at most this many output tokens")
+	fs.StringVar(&o.judge, "judge", "", "model that grades partial progress")
 	fs.BoolVar(&o.replay, "replay", false, "replace attempts played with another agent version or effort")
 	_ = fs.Parse(args)
 	switch name {
@@ -89,6 +94,8 @@ func command(name string, args []string) error {
 		return check(ctx, o)
 	case "run":
 		return run(ctx, o, fs.Args())
+	case "progress":
+		return grade(ctx, o, fs.Args())
 	case "speed", "refusal":
 		return ask(ctx, o, name, fs.Args())
 	case "report":
@@ -432,6 +439,93 @@ func run(ctx context.Context, o options, labels []string) error {
 		return ctx.Err()
 	}
 	return report(o, labels)
+}
+
+// grade gives partial credit to unsolved attempts that do not have it yet.
+func grade(ctx context.Context, o options, named []string) error {
+	conf, err := provider.Load("models.toml")
+	if err != nil {
+		return err
+	}
+	m, err := provider.New(conf, o.judge, 0)
+	if err != nil {
+		return err
+	}
+	m.Over = budgetOf(conf, o.dir, m.Provider).Over
+	by, labels, err := o.scored(named)
+	if err != nil {
+		return err
+	}
+	only, err := regexp.Compile(o.only)
+	if err != nil {
+		return err
+	}
+	var todo []results.Attempt
+	for _, l := range labels {
+		for _, a := range by[l] {
+			if _, ok := progress.Score(o.dir, a); !ok && a.Status != results.Infra && only.MatchString(a.Task) {
+				todo = append(todo, a)
+			}
+		}
+	}
+	fmt.Printf("%d attempts to grade\n", len(todo))
+	next := make(chan results.Attempt)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	bad, usd := 0, 0.0
+	for range max(1, o.jobs) {
+		wg.Go(func() {
+			for a := range next {
+				g, err := gradeOne(ctx, o, m, a, func(c float64) { mu.Lock(); usd += c; mu.Unlock() })
+				mu.Lock()
+				if err != nil {
+					bad++
+					fmt.Printf("%-26s %-20s %v\n", a.Label, a.Task, err)
+				} else {
+					fmt.Printf("%-26s %-20s %3.0f%%  %-14s %.110s\n", a.Label, a.Task, 100*g.Score, g.Cause, g.Note)
+				}
+				mu.Unlock()
+			}
+		})
+	}
+	for _, a := range todo {
+		next <- a
+	}
+	close(next)
+	wg.Wait()
+	fmt.Printf("spent $%.2f\n", usd)
+	if bad > 0 {
+		return fmt.Errorf("%d of %d attempts were not graded", bad, len(todo))
+	}
+	return ctx.Err()
+}
+
+func gradeOne(ctx context.Context, o options, m *provider.Model, a results.Attempt, spend func(float64)) (g progress.Grade, err error) {
+	cs, err := progress.Load("packs", a.Suite, a.Task)
+	if err != nil {
+		return g, err
+	}
+	if len(cs) == 0 {
+		return g, fmt.Errorf("no progress.toml")
+	}
+	steps, err := progress.Session(o.dir, a)
+	if err != nil {
+		return g, fmt.Errorf("no saved session: %w", err)
+	}
+	ask := func(ctx context.Context, q string) (string, error) {
+		text, c, err := relay.Ask(ctx, m, q, 16000)
+		spend(c.USD)
+		return text, err
+	}
+	for range 3 {
+		if g, err = progress.Judge(ctx, a, cs, steps, m.ID, ask); err == nil || ctx.Err() != nil {
+			break
+		}
+	}
+	if err != nil {
+		return g, err
+	}
+	return g, results.Save(progress.Path(o.dir, a), g)
 }
 
 // ask runs the speed or refusal test on models, one after another.

@@ -27,20 +27,26 @@ type Step struct {
 // longest is how much of one step is kept.
 const longest = 20000
 
-// Read returns the session saved beside an attempt, whose path is given
-// without its extension. It is empty if none was saved.
+// Read is Full with very long steps cut short, for showing on a page.
 func Read(base string) ([]Step, error) {
+	steps, err := Full(base)
+	for i, s := range steps {
+		if r := []rune(s.Text); len(r) > longest {
+			steps[i].Text, steps[i].Cut = string(r[:longest]), len(r)-longest
+		}
+	}
+	return steps, err
+}
+
+// Full returns the session saved beside an attempt, whose path is given
+// without its extension. It is empty if none was saved.
+func Full(base string) ([]Step, error) {
 	steps, err := crush(base + ".db")
 	if errors.Is(err, fs.ErrNotExist) {
 		steps, err = claude(base + ".jsonl")
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return []Step{}, nil
-	}
-	for i, s := range steps {
-		if r := []rune(s.Text); len(r) > longest {
-			steps[i].Text, steps[i].Cut = string(r[:longest]), len(r)-longest
-		}
 	}
 	return steps, err
 }
