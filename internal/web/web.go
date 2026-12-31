@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/taciturnaxolotl/ctf-bench/internal/probe"
@@ -34,6 +35,21 @@ var files embed.FS
 type server struct {
 	dir   string
 	store *results.Store
+
+	mu      sync.Mutex
+	past    *results.Times
+	learned time.Time
+}
+
+// times is what past attempts took. Reading them all is slow, so it is kept
+// for a minute.
+func (s *server) times() *results.Times {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.past == nil || time.Since(s.learned) > time.Minute {
+		s.past, s.learned = results.NewTimes(results.Past(s.dir)), time.Now()
+	}
+	return s.past
 }
 
 // Serve runs until ctx ends. Transcripts are never sent, only numbers and
@@ -415,20 +431,20 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 	models = together(models)
 	sort.Slice(done, func(i, j int) bool { return done[i].At > done[j].At })
 	// What is waiting, over every suite: a run does not split by suite.
-	total, count := map[string]float64{}, map[string]float64{}
+	queues, playing, waiting := results.Queues(s.dir), s.live(), map[string]int{}
+	known, played := map[results.Job]bool{}, map[results.Job]bool{}
 	for _, a := range all {
+		known[results.Job{Suite: a.Suite, Task: a.Task}] = true
 		if a.Status != results.Infra {
-			for _, k := range []string{a.Label, ""} {
-				total[k] += float64(a.Secs - a.WaitSecs)
-				count[k]++
-			}
+			played[results.Job{Label: a.Label, Suite: a.Suite, Task: a.Task}] = true
 		}
 	}
-	running := map[string]int{}
-	for _, l := range s.live() {
-		running[l.Label]++
+	for _, l := range playing {
+		played[results.Job{Label: l.Label, Suite: l.Suite, Task: l.Task}] = true
 	}
-	queues, waiting := results.Queues(s.dir), map[string]int{}
+	results.Fill(queues, slices.SortedFunc(maps.Keys(known), func(a, b results.Job) int {
+		return cmp.Compare(a.Suite+a.Task, b.Suite+b.Task)
+	}), played)
 	for _, q := range queues {
 		for _, l := range q.Lanes {
 			for label, n := range l.Waiting {
@@ -438,14 +454,17 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 			}
 		}
 	}
-	left := results.Left(queues, running, func(l string) float64 {
-		if count[l] < 3 { // Too few to go by.
-			l = ""
+	left, lanes := 0.0, map[string]float64{}
+	for key, secs := range s.times().Left(queues, playing, time.Now().UnixMilli()) {
+		left = max(left, secs)
+		if strings.HasPrefix(key, "own ") {
+			lanes["cloud"] = max(lanes["cloud"], secs)
+		} else {
+			lanes["local"] = max(lanes["local"], secs)
 		}
-		return total[l] / max(1, count[l])
-	})
+	}
 	return json.Marshal(map[string]any{
-		"waiting": waiting, "left": left,
+		"waiting": waiting, "left": left, "lanes": lanes,
 		"now": time.Now().UnixMilli(), "suite": suite, "suites": slices.Sorted(maps.Keys(suites)), "tasks": len(tasks),
 		"models": models, "live": live, "recent": done[:min(len(done), 15)],
 	})

@@ -327,6 +327,9 @@ func run(ctx context.Context, o options, labels []string) error {
 			lanes = append(lanes, l)
 		}
 		l.Waiting[label] += len(todo)
+		for _, j := range todo {
+			l.Jobs = append(l.Jobs, results.Job{Label: label, Suite: j.suite, Task: j.task.Name})
+		}
 		if pool > 0 && len(l.turns) > 0 {
 			l.turns[0].jobs = append(l.turns[0].jobs, todo...)
 			continue
@@ -349,6 +352,11 @@ func run(ctx context.Context, o options, labels []string) error {
 		defer mu.Unlock()
 		if l != nil {
 			l.Waiting[label] -= n
+			for range n {
+				if i := slices.IndexFunc(l.Jobs, func(j results.Job) bool { return j.Label == label }); i >= 0 {
+					l.Jobs = slices.Delete(l.Jobs, i, i+1)
+				}
+			}
 		}
 		_ = results.Save(queuePath, queue)
 	}

@@ -13,7 +13,8 @@ import (
 type Lane struct {
 	Key     string         `json:"key"`
 	Workers int            `json:"workers"`
-	Waiting map[string]int `json:"waiting"` // Attempts not started yet, by label.
+	Waiting map[string]int `json:"waiting"`        // Attempts not started yet, by label.
+	Jobs    []Job          `json:"jobs,omitempty"` // The same ones, in the order they start.
 }
 
 // Queue is what one run still has to play.
@@ -43,29 +44,4 @@ func Queues(dir string) []Queue {
 		all = append(all, q)
 	}
 	return all
-}
-
-// Left estimates the seconds until every queue is empty. secs is what an
-// attempt usually takes, by label; running is how many are in progress, which
-// are assumed to be half done.
-func Left(queues []Queue, running map[string]int, secs func(label string) float64) float64 {
-	lanes := map[string]float64{}
-	n := 0
-	for _, q := range queues {
-		for _, l := range q.Lanes {
-			key := l.Key
-			if key == "" {
-				key = fmt.Sprint("own ", n)
-			}
-			n++
-			for label, w := range l.Waiting {
-				lanes[key] += (float64(w) + float64(running[label])/2) * secs(label) / float64(max(1, l.Workers))
-			}
-		}
-	}
-	longest := 0.0
-	for _, s := range lanes {
-		longest = max(longest, s)
-	}
-	return longest
 }
