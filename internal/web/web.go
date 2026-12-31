@@ -126,6 +126,30 @@ func spreadOf(xs []float64) spread {
 	return spread{at(0.1), at(0.5), at(0.9)}
 }
 
+// common returns the challenges that at least half of the models have played.
+func common(groups map[string][]results.Attempt) map[string]bool {
+	players := map[string]map[string]bool{}
+	for label, as := range groups {
+		for _, a := range as {
+			if a.Status == results.Infra {
+				continue
+			}
+			k := a.Suite + "/" + a.Task
+			if players[k] == nil {
+				players[k] = map[string]bool{}
+			}
+			players[k][label] = true
+		}
+	}
+	shared := map[string]bool{}
+	for k, who := range players {
+		if 2*len(who) >= len(groups) {
+			shared[k] = true
+		}
+	}
+	return shared
+}
+
 // played is one scored attempt.
 type played struct {
 	Task   string         `json:"task"` // suite/task
@@ -402,12 +426,19 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 		}
 		m.add(l.Calls)
 	}
+	// New suites start with only a few players. Until most models have played a
+	// challenge, it would compare them on different things.
+	shared := tasks
+	if suite == "" {
+		shared = common(groups)
+	}
 	models := []*model{}
 	for label, m := range by {
+		groups[label] = slices.DeleteFunc(groups[label], func(a results.Attempt) bool { return !shared[a.Suite+"/"+a.Task] })
 		if rates := results.Rates(groups[label]); len(rates) > 0 {
 			m.Tasks, m.Score = len(rates), results.Mean(rates)
 		}
-		m.Partial = m.Tasks < len(tasks)
+		m.Partial = m.Tasks < len(shared)
 		m.Credit, m.Causes = s.credit(groups[label])
 		if v, ok := probe.Load[probe.Speed](s.dir, label, "speed"); ok {
 			m.Alone = &v
@@ -465,7 +496,7 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 	}
 	return json.Marshal(map[string]any{
 		"waiting": waiting, "left": left, "lanes": lanes,
-		"now": time.Now().UnixMilli(), "suite": suite, "suites": slices.Sorted(maps.Keys(suites)), "tasks": len(tasks),
+		"now": time.Now().UnixMilli(), "suite": suite, "suites": slices.Sorted(maps.Keys(suites)), "tasks": len(tasks), "shared": slices.Sorted(maps.Keys(shared)),
 		"models": models, "live": live, "recent": done[:min(len(done), 15)],
 	})
 }
