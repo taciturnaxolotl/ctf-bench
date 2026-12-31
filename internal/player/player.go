@@ -238,6 +238,15 @@ for i in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:47811/v1/models &&
 		r.Why = "reply limit"
 	}
 	r.Secs = int(time.Since(start).Seconds())
+	// If Docker or the container died, the model did not give up.
+	if r.Status == results.Failed && r.Why == "gave up" {
+		alive, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		_, code, err := b.Run(alive, nil, "true")
+		done()
+		if err != nil || code != 0 {
+			return infra(errors.New("the sandbox died"))
+		}
+	}
 	if m.Claude {
 		if out, _, err := b.Run(context.WithoutCancel(ctx), nil, "sh", "-c", "cat ~/.claude/projects/*/*.jsonl"); err == nil && len(out) > 0 && db != "" {
 			_ = os.MkdirAll(filepath.Dir(db), 0o755)
