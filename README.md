@@ -31,6 +31,12 @@ key_env = "OPENROUTER_API_KEY"
 url = "https://hyper.charm.land/v1"
 auth = "crush-hyper"
 
+# claude over the plan crush is signed in with (`crush login claude`)
+[providers.claude]
+url = "https://api.anthropic.com/v1"
+api = "anthropic"
+auth = "crush-claude"
+
 [models.my-model]
 provider = "local"
 id = "the-id-your-server-uses"

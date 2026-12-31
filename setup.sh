@@ -34,7 +34,8 @@ go build -trimpath -o bin/boxlink ./cmd/boxlink
 go build -trimpath -o bin/crushdrive ./cmd/crushdrive
 src=${CRUSH_SRC:-src/crush}
 # A fixed commit, so two installs play with the same Crush. CRUSH_SRC uses your
-# own checkout as it is.
+# own checkout as it is, which `auth = "crush-claude"` needs: the subscription
+# is only served to Crush builds that present it as Claude Code.
 if [ -z "${CRUSH_SRC:-}" ]; then
 	[ -d "$src" ] || git clone -q --filter=blob:none https://github.com/charmbracelet/crush "$src"
 	ref=${CRUSH_REF:-0b735692d9d0935f3b2e6695cf4dd52a8c958224}

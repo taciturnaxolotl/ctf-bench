@@ -44,16 +44,24 @@ func crushConfig(m *provider.Model, lim results.Limits) []byte {
 		model["can_reason"], model["reasoning_levels"], model["default_reasoning_effort"] = true, []string{m.Effort}, m.Effort
 	}
 	kind, url := "openai-compat", "http://127.0.0.1:47811/v1"
+	name := "bench"
 	if m.Anthropic {
 		kind, url = "anthropic", "http://127.0.0.1:47811"
 	}
-	pick := map[string]any{"provider": "bench", "model": m.ID}
+	if m.Plan {
+		// Crush presents a Claude subscription as Claude Code when its Anthropic
+		// provider holds a login. The relay swaps the token for Crush's own.
+		name = "anthropic"
+	}
+	provider := map[string]any{"name": name, "type": kind, "base_url": url, "api_key": "none", "discover_models": false, "models": []any{model}}
+	if m.Plan {
+		// A provider's token is "oauth" in crush.json; "oauth_token" is a server's.
+		provider["oauth"] = map[string]any{"access_token": "placeholder", "expires_at": 4102444800}
+	}
+	pick := map[string]any{"provider": name, "model": m.ID}
 	data, _ := json.Marshal(map[string]any{
-		"providers": map[string]any{"bench": map[string]any{
-			"name": "bench", "type": kind, "base_url": url, "api_key": "none",
-			"discover_models": false, "models": []any{model},
-		}},
-		"models": map[string]any{"large": pick, "small": pick},
+		"providers": map[string]any{name: provider},
+		"models":    map[string]any{"large": pick, "small": pick},
 		"options": map[string]any{
 			"disable_default_providers": true, "disable_provider_auto_update": true, "disable_metrics": true,
 			"request_timeout": 0, "disabled_tools": crushOff, "cache_warming": m.CacheWarming,
@@ -97,7 +105,7 @@ func refused(calls []results.Call) bool {
 // the player cannot read it.
 func claudeArgs(m *provider.Model, lim results.Limits) []string {
 	key := "ANTHROPIC_API_KEY=placeholder"
-	if m.Login {
+	if m.Login || m.Plan {
 		key = "CLAUDE_CODE_OAUTH_TOKEN=placeholder"
 	}
 	args := []string{

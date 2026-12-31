@@ -40,6 +40,23 @@ context = 1000000
 cap = 15
 price = { input = 4, output = 20, cache_read = 0.2, cache_write = 5 }
 
+# claude over your own subscription, the one crush signed in with (`crush login claude`). the plan only serves
+# requests shaped like claude code, so the agent writes them and the relay lends it crush's token. needs the
+# crush built from the claude branch; see setup.sh. it is flat rate, so a price is only to keep score.
+[providers.claude-subscription]
+url = "https://api.anthropic.com/v1"
+api = "anthropic"
+auth = "crush-claude"
+jobs = 2
+
+[models."claude-crush-opus-5.6"]
+provider = "claude-subscription"
+id = "claude-opus-5-6"
+effort = "medium"
+context = 1000000
+cap = 15
+price = { input = 4, output = 20, cache_read = 0.2, cache_write = 5 }
+
 # the real claude code instead of crush, signed in with your own plan. run ./setup.sh claude first, then
 # `claude setup-token` and put what it prints in CLAUDE_CODE_OAUTH_TOKEN. dont compare these scores to crush ones
 [providers.claude-plan]

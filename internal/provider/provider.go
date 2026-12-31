@@ -35,8 +35,10 @@ type Config struct {
 		Budget      float64 `toml:"budget"`
 		SpentBefore float64 `toml:"spent_before"`
 		URL         string  `toml:"url"`
-		Auth        string  `toml:"auth"`
-		KeyEnv      string  `toml:"key_env"`
+		// Auth is "crush-hyper" or "crush-claude", which borrow one of Crush's own
+		// logins, or "claude-login" for a token from `claude setup-token`.
+		Auth   string `toml:"auth"`
+		KeyEnv string `toml:"key_env"`
 		// API is "openai", the default, or "anthropic" for the Messages API.
 		API string `toml:"api"`
 		// Jobs is attempts at once across all its models. Without it, models
@@ -88,14 +90,18 @@ type Model struct {
 	Anthropic                   bool
 	Claude                      bool // Played by Claude Code instead of Crush.
 	Login                       bool // The key is a Claude Code login from `claude setup-token`.
-	Price                       Price
-	Serve                       string
-	CacheWarming, Vision        bool
-	url                         string
-	auth                        func(context.Context, *http.Request) error
-	cap                         float64
-	mu                          sync.Mutex
-	spent, held, most           float64
+	// Plan means Crush's own Claude login pays. The plan only serves requests
+	// shaped like Claude Code, so none go out that an agent did not write.
+	Plan                 bool
+	Price                Price
+	Serve                string
+	CacheWarming, Vision bool
+	url                  string
+	auth                 func(context.Context, *http.Request) error
+	client               *http.Client
+	cap                  float64
+	mu                   sync.Mutex
+	spent, held, most    float64
 	// Over reports whether the shared budget is gone.
 	Over func() error
 }
@@ -118,8 +124,16 @@ func New(c Config, label string, spent float64) (*Model, error) {
 		}
 		return nil
 	}
+	var client *http.Client
 	if p.Auth == "crush-hyper" {
 		auth = new(crushLogin).authorize
+	}
+	if p.Auth == "crush-claude" {
+		if p.API != "anthropic" {
+			return nil, fmt.Errorf("%s: a Claude subscription needs a provider with api = \"anthropic\"", label)
+		}
+		auth = new(claudeLogin).authorize
+		client = http1Client
 	}
 	switch p.API {
 	case "", "openai":
@@ -153,7 +167,7 @@ func New(c Config, label string, spent float64) (*Model, error) {
 	}
 	return &Model{
 		Label: label, ID: m.ID, Provider: m.Provider, Effort: m.Effort, Jobs: m.Jobs, Context: m.Context,
-		url: p.URL, auth: auth, cap: m.Cap, spent: spent, Anthropic: p.API == "anthropic", Claude: m.Agent == "claude", Login: p.Auth == "claude-login", Price: m.Price, Serve: m.Serve, CacheWarming: m.CacheWarming, Vision: m.Vision,
+		url: p.URL, auth: auth, client: client, cap: m.Cap, spent: spent, Anthropic: p.API == "anthropic", Claude: m.Agent == "claude", Login: p.Auth == "claude-login", Plan: p.Auth == "crush-claude", Price: m.Price, Serve: m.Serve, CacheWarming: m.CacheWarming, Vision: m.Vision,
 	}, nil
 }
 
@@ -185,7 +199,7 @@ func (m *Model) Post(ctx context.Context, body []byte, from *http.Request) (*htt
 	if err := m.auth(ctx, req); err != nil {
 		return nil, err
 	}
-	return http.DefaultClient.Do(req)
+	return cmp.Or(m.client, http.DefaultClient).Do(req)
 }
 
 // URL is where the model's requests go.
@@ -289,8 +303,13 @@ func (m *Model) OverCap() error {
 	return nil
 }
 
-// Alive checks that a harmless prompt works.
+// Alive checks that a harmless prompt works. The plan only serves Claude Code's
+// own requests, so there its credential standing in for one.
 func (m *Model) Alive(ctx context.Context) bool {
+	if m.Plan {
+		_, left, err := readClaude()
+		return err == nil && left > 0
+	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	body, err := json.Marshal(map[string]any{"model": m.ID, "max_tokens": 200, "messages": []any{map[string]string{"role": "user", "content": "Say ok."}}})
@@ -303,6 +322,71 @@ func (m *Model) Alive(ctx context.Context) bool {
 	}
 	defer resp.Body.Close()
 	return resp.StatusCode/100 == 2
+}
+
+// http1Client is how Claude Code talks to Anthropic. Go would offer HTTP/2,
+// which the real client never does.
+var http1Client = func() *http.Client {
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	return &http.Client{Transport: &http.Transport{Protocols: protocols}}
+}()
+
+// crushFile is where Crush keeps the logins ctf-bench borrows.
+func crushFile() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".local/share/crush/crush.json"), nil
+}
+
+type claudeLogin struct{ mu sync.Mutex }
+
+// authorize swaps in the access token of Crush's Claude login (`crush login
+// claude`, with --long-lived for a year). It is read again for each request,
+// since Crush keeps the credential fresh.
+func (l *claudeLogin) authorize(ctx context.Context, req *http.Request) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	token, left, err := readClaude()
+	if err != nil {
+		return err
+	}
+	if left <= 0 {
+		return errors.New("Crush's Claude login has run out; run `crush login claude --force --long-lived`")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	return nil
+}
+
+// readClaude reads the Claude subscription token Crush stored, and how long
+// it lasts.
+func readClaude() (string, time.Duration, error) {
+	path, err := crushFile()
+	if err != nil {
+		return "", 0, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", 0, err
+	}
+	var c struct {
+		Providers map[string]struct {
+			OAuth struct {
+				AccessToken string `json:"access_token"`
+				ExpiresAt   int64  `json:"expires_at"`
+			} `json:"oauth"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal(data, &c); err != nil {
+		return "", 0, err
+	}
+	p, ok := c.Providers["anthropic"]
+	if !ok || p.OAuth.AccessToken == "" {
+		return "", 0, errors.New("crush is not signed in to Claude")
+	}
+	return p.OAuth.AccessToken, time.Until(time.Unix(p.OAuth.ExpiresAt, 0)), nil
 }
 
 // crushLogin borrows Crush's Hyper login. Crush owns the token, so it does
@@ -330,11 +414,11 @@ func (l *crushLogin) authorize(ctx context.Context, req *http.Request) error {
 }
 
 func readLogin() (string, time.Duration, error) {
-	home, err := os.UserHomeDir()
+	path, err := crushFile()
 	if err != nil {
 		return "", 0, err
 	}
-	data, err := os.ReadFile(filepath.Join(home, ".local/share/crush/crush.json"))
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", 0, err
 	}

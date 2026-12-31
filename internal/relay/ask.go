@@ -19,8 +19,8 @@ import (
 // answer without its reasoning.
 func Ask(ctx context.Context, m *provider.Model, prompt string, limit int) (string, results.Call, error) {
 	var c results.Call
-	if m.Login {
-		return "", c, errors.New("a Claude login is only for Claude Code")
+	if m.Login || m.Plan {
+		return "", c, errors.New("a Claude login is only for an agent, since the plan only serves requests shaped like Claude Code")
 	}
 	if err := m.OverCap(); err != nil {
 		return "", c, err
