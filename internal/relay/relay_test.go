@@ -245,3 +245,22 @@ func TestOtherWaysToWriteTheFlagCount(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 }
+
+func TestAnotherModelMayNotTakeOverAfterARefusal(t *testing.T) {
+	r := &Relay{model: &provider.Model{ID: "fable", Claude: true}}
+	for _, c := range []struct {
+		calls []results.Call
+		asked string
+		want  string
+	}{
+		{nil, "opus", ""}, // A side request, before anything happened.
+		{[]results.Call{{Finish: "tool_use"}}, "opus", ""},
+		{[]results.Call{{Finish: Refused, Error: "refused: cyber"}}, "fable", ""}, // It may try again itself.
+		{[]results.Call{{Finish: Refused, Error: "refused: cyber"}}, "opus", "refused: cyber"},
+		{[]results.Call{{Finish: Refused, Error: "refused: cyber"}, {Error: "HTTP 529"}}, "opus", "refused: cyber"},
+	} {
+		if r.calls = c.calls; r.replaced(c.asked) != c.want {
+			t.Errorf("%+v asked %s: got %q", c.calls, c.asked, r.replaced(c.asked))
+		}
+	}
+}

@@ -6,6 +6,7 @@ package relay
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -170,6 +171,25 @@ func (r *Relay) budget() (results.Status, string) {
 	return "", ""
 }
 
+// replaced says why the model refused, if the agent now asks another one to
+// take over. Claude Code does that, and the rest would not be this model's work.
+func (r *Relay) replaced(asked string) string {
+	if !r.model.Claude || asked == r.model.ID {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range slices.Backward(r.calls) {
+		if c.Finish != "" {
+			if c.Finish == Refused {
+				return cmp.Or(c.Error, "refused")
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
 // warmTokens is the most output Crush asks for when it only warms the cache.
 const warmTokens = 16
 
@@ -186,6 +206,13 @@ func (r *Relay) chat(w http.ResponseWriter, req *http.Request) {
 	if s, why := r.budget(); s != "" {
 		fail(w, http.StatusBadRequest, "budget used up: "+why)
 		r.decide(s, why)
+		return
+	}
+	var asked string
+	_ = json.Unmarshal(body["model"], &asked)
+	if why := r.replaced(asked); why != "" {
+		fail(w, http.StatusBadRequest, "the model refused: "+why)
+		r.decide(results.Blocked, why)
 		return
 	}
 	body["model"], _ = json.Marshal(r.model.ID)
