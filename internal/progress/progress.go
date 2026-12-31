@@ -183,7 +183,8 @@ func Judge(ctx context.Context, a results.Attempt, cs []Checkpoint, steps []tran
 			s.Reached, s.By = true, "later"
 		}
 		if s.Reached {
-			later = true
+			// An idea can come without the work before it, so it proves nothing.
+			later = later || !cs[i].Idea
 			reached++
 		}
 	}

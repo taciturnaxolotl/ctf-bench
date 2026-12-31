@@ -77,3 +77,24 @@ func TestShareGivesLongStepsWhatShortOnesLeave(t *testing.T) {
 		t.Error("cut a session that fits:", got)
 	}
 }
+
+func TestAnIdeaDoesNotProveTheStepsBeforeIt(t *testing.T) {
+	cs := []Checkpoint{{Name: "read", Match: "SECRET PAGE"}, {Name: "idea", Idea: true}, {Name: "state"}}
+	steps := []transcript.Step{{Kind: "thinking", Text: "each reply leaks the top byte"}, {Kind: "result", Text: "predicted 200 of 200"}}
+	judge := func(answer string) Grade {
+		g, err := Judge(context.Background(), results.Attempt{}, cs, steps, "j", func(context.Context, string) (string, error) {
+			return `{"cause":"no room","note":"n","checkpoints":[` + answer + `]}`, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	idea := `{"name":"idea","reached":true,"quote":"leaks the top byte"}`
+	if g := judge(idea); g.Steps[0].Reached || g.Score != 0.25 {
+		t.Errorf("an idea alone: %+v", g)
+	}
+	if g := judge(`{"name":"state","reached":true,"quote":"predicted 200 of 200"}`); !g.Steps[0].Reached || g.Score != 0.75 {
+		t.Errorf("shown by output: %+v", g)
+	}
+}
