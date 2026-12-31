@@ -87,9 +87,17 @@ func command(name string, args []string) error {
 	_ = fs.Parse(args)
 	switch name {
 	case "image":
-		cmd := exec.CommandContext(ctx, "docker", "build", "-t", sandbox.Image, "image")
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		return cmd.Run()
+		for _, args := range [][]string{
+			{"build", "-t", sandbox.Image, "image"},
+			{"build", "-t", "ctfbench:web", "-f", "image/web.Dockerfile", "image"}, // Built on the first.
+		} {
+			cmd := exec.CommandContext(ctx, "docker", args...)
+			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+			if err := cmd.Run(); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "check":
 		return check(ctx, o)
 	case "run":
