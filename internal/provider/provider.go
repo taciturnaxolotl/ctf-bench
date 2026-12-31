@@ -354,7 +354,7 @@ func (l *claudeLogin) authorize(ctx context.Context, req *http.Request) error {
 		return err
 	}
 	if left <= 0 {
-		return errors.New("Crush's Claude login has run out; run `crush login claude --force --long-lived`")
+		return errors.New("the Claude login in Crush has run out; run `crush login claude --force --long-lived`")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	return nil
