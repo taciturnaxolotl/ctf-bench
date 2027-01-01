@@ -29,7 +29,7 @@ import (
 	"github.com/taciturnaxolotl/ctf-bench/internal/transcript"
 )
 
-//go:embed page.html
+//go:embed page.html page.js
 var files embed.FS
 
 type server struct {
@@ -39,17 +39,6 @@ type server struct {
 	mu      sync.Mutex
 	past    *results.Times
 	learned time.Time
-}
-
-// times is what past attempts took. Reading them all is slow, so it is kept
-// for a minute.
-func (s *server) times() *results.Times {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.past == nil || time.Since(s.learned) > time.Minute {
-		s.past, s.learned = results.NewTimes(results.Past(s.dir)), time.Now()
-	}
-	return s.past
 }
 
 // Serve runs until ctx ends. Transcripts are never sent, only numbers and
@@ -66,6 +55,7 @@ func Serve(ctx context.Context, addr, dir string) error {
 	mux.HandleFunc("GET /events", s.events)
 	mux.HandleFunc("GET /attempt", s.attempt)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "page.html") })
+	mux.HandleFunc("GET /page.js", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "page.js") })
 	mux.Handle("GET /fonts/", http.StripPrefix("/fonts/", http.FileServer(http.Dir("fonts")))) // Optional.
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -446,41 +436,9 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 		return cmp.Or(cmp.Compare(b.Score.Mean, a.Score.Mean), cmp.Compare(a.ID, b.ID))
 	})
 	sort.Slice(done, func(i, j int) bool { return done[i].At > done[j].At })
-	// What is waiting, over every suite: a run does not split by suite.
-	queues, waiting := results.Queues(s.dir), map[string]int{}
-	known, played := map[results.Job]bool{}, map[results.Job]bool{}
-	for _, a := range all {
-		known[results.Job{Suite: a.Suite, Task: a.Task}] = true
-		if a.Status != results.Infra {
-			played[results.Job{Label: a.Label, Suite: a.Suite, Task: a.Task}] = true
-		}
-	}
-	for _, l := range playing {
-		played[results.Job{Label: l.Label, Suite: l.Suite, Task: l.Task}] = true
-	}
-	results.Fill(queues, slices.SortedFunc(maps.Keys(known), func(a, b results.Job) int {
-		return cmp.Compare(a.Suite+a.Task, b.Suite+b.Task)
-	}), played)
-	for _, q := range queues {
-		for _, l := range q.Lanes {
-			for label, n := range l.Waiting {
-				if n > 0 {
-					waiting[cmp.Or(ids[label], label)] += n
-				}
-			}
-		}
-	}
-	left, lanes := 0.0, map[string]float64{}
-	for key, secs := range s.times().Left(queues, playing, time.Now().UnixMilli()) {
-		left = max(left, secs)
-		if strings.HasPrefix(key, "own ") {
-			lanes["cloud"] = max(lanes["cloud"], secs)
-		} else {
-			lanes["local"] = max(lanes["local"], secs)
-		}
-	}
+	ahead := s.forecast(all, playing, ids)
 	return json.Marshal(map[string]any{
-		"waiting": waiting, "left": left, "lanes": lanes,
+		"waiting": ahead.waiting, "left": ahead.left, "lanes": ahead.lanes,
 		"now": time.Now().UnixMilli(), "suite": suite, "suites": slices.Sorted(maps.Keys(suites)), "tasks": len(tasks), "shared": slices.Sorted(maps.Keys(shared)),
 		"models": models, "live": live, "recent": done[:min(len(done), 15)],
 	})
