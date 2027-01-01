@@ -179,7 +179,6 @@ type Live struct {
 	Provider string  `json:"provider"`
 	Held     float64 `json:"held,omitempty"` // Set aside from the budget.
 	Model    string  `json:"model"`
-	Agent    string  `json:"agent"` // "crush" or "claude".
 	Label    string  `json:"label"`
 	Suite    string  `json:"suite"`
 	Task     string  `json:"task"`

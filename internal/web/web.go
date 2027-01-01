@@ -397,7 +397,10 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 			by[row] = &model{Label: row, Played: []played{}, Served: map[string]int{}}
 		}
 		if !slices.Contains(labels[row], label) {
-			labels[row], agents[label] = append(labels[row], label), harness
+			labels[row] = append(labels[row], label)
+		}
+		if harness != "" {
+			agents[label] = harness
 		}
 		return by[row]
 	}
@@ -441,7 +444,7 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 			continue
 		}
 		live = append(live, l)
-		m := get(l.Label, l.Agent)
+		m := get(l.Label, "")
 		m.Running++
 		m.add(l.Calls)
 	}

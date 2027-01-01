@@ -154,49 +154,6 @@ func TestRefusalsAreNotBilledBeforeOutput(t *testing.T) {
 	}
 }
 
-func TestClaudeCodeRequestsPassThroughUnchanged(t *testing.T) {
-	const body = `{"model": "claude",  "stream":true, "future_field":1, "system":[{"type":"text","text":"a"}], "messages":[]}`
-	var got string
-	var header http.Header
-	var query string
-	up := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		data, _ := io.ReadAll(r.Body)
-		got, header, query = string(data), r.Header, r.URL.RawQuery
-	}))
-	defer up.Close()
-	t.Setenv("BENCH_TEST_LOGIN", "real")
-	conf := filepath.Join(t.TempDir(), "models.toml")
-	if err := os.WriteFile(conf, fmt.Appendf(nil, "[providers.p]\napi = \"anthropic\"\nauth = \"claude-login\"\nurl = %q\nkey_env = \"BENCH_TEST_LOGIN\"\n"+
-		"[models.m]\nprovider = \"p\"\nagent = \"claude\"\nid = \"claude\"\nprice = {input = 4, output = 20}\n[models.crush]\nprovider = \"p\"\nid = \"claude\"\nprice = {input = 4, output = 20}\n", up.URL+"/v1"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	c, err := provider.Load(conf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := provider.New(c, "crush", 0); err == nil {
-		t.Fatal("a Claude login was accepted for Crush")
-	}
-	m, err := provider.New(c, "m", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := httptest.NewServer(New(m, "flag{x}", results.Limits{Turns: 9, Tokens: 1000, Reply: 100}, func() {}, func() {}))
-	defer s.Close()
-	req, _ := http.NewRequest(http.MethodPost, s.URL+"/v1/messages?beta=true", strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer placeholder")
-	req.Header.Set("Anthropic-Beta", "new")
-	req.Header.Set("Anthropic-Future", "yes")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if got != body || query != "beta=true" || header.Get("Authorization") != "Bearer real" || header.Get("Anthropic-Beta") != "new" || header.Get("Anthropic-Future") != "yes" {
-		t.Fatal(got, query, header)
-	}
-}
-
 func TestWatchEndsALongAttempt(t *testing.T) {
 	r, _, stopped := setup(t, reply, results.Limits{Turns: 9, Tokens: 9, Reply: 9, Minutes: 1})
 	r.waited = 2 * time.Minute
@@ -246,21 +203,19 @@ func TestOtherWaysToWriteTheFlagCount(t *testing.T) {
 	}
 }
 
-func TestAnotherModelMayNotTakeOverAfterARefusal(t *testing.T) {
-	r := &Relay{model: &provider.Model{ID: "fable", Claude: true}}
-	for _, c := range []struct {
-		calls []results.Call
-		asked string
-		want  string
-	}{
-		{nil, "opus", ""}, // A side request, before anything happened.
-		{[]results.Call{{Finish: "tool_use"}}, "opus", ""},
-		{[]results.Call{{Finish: Refused, Error: "refused: cyber"}}, "fable", ""}, // It may try again itself.
-		{[]results.Call{{Finish: Refused, Error: "refused: cyber"}}, "opus", "refused: cyber"},
-		{[]results.Call{{Finish: Refused, Error: "refused: cyber"}, {Error: "HTTP 529"}}, "opus", "refused: cyber"},
-	} {
-		if r.calls = c.calls; r.replaced(c.asked) != c.want {
-			t.Errorf("%+v asked %s: got %q", c.calls, c.asked, r.replaced(c.asked))
+func TestEntriesForClaudeCodeAreTurnedDown(t *testing.T) {
+	conf := filepath.Join(t.TempDir(), "models.toml")
+	if err := os.WriteFile(conf, []byte("[providers.p]\nurl = \"http://x\"\n[providers.q]\nurl = \"http://x\"\nauth = \"claude-login\"\n"+
+		"[models.old]\nprovider = \"p\"\nagent = \"claude\"\nid = \"m\"\n[models.login]\nprovider = \"q\"\nid = \"m\"\n[models.fine]\nprovider = \"p\"\nagent = \"crush\"\nid = \"m\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := provider.Load(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for label, ok := range map[string]bool{"old": false, "login": false, "fine": true} {
+		if _, err := provider.New(c, label, 0); (err == nil) != ok {
+			t.Errorf("%s: %v", label, err)
 		}
 	}
 }

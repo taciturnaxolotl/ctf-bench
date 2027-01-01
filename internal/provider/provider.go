@@ -36,7 +36,7 @@ type Config struct {
 		SpentBefore float64 `toml:"spent_before"`
 		URL         string  `toml:"url"`
 		// Auth is "crush-hyper" or "crush-claude", which borrow one of Crush's own
-		// logins, or "claude-login" for a token from `claude setup-token`.
+		// logins.
 		Auth   string `toml:"auth"`
 		KeyEnv string `toml:"key_env"`
 		// API is "openai", the default, or "anthropic" for the Messages API.
@@ -52,7 +52,7 @@ type Config struct {
 		Effort   string  `toml:"effort"`
 		Jobs     int     `toml:"jobs"`
 		Context  int     `toml:"context"`
-		// Agent is "crush", the default, or "claude" for the real Claude Code.
+		// Agent was how an entry asked for Claude Code, which no longer plays.
 		Agent string `toml:"agent"`
 		// Serve is a shell command that runs the model's server. With it, the
 		// server is up only while the model plays.
@@ -72,7 +72,7 @@ type Price struct {
 	Output     float64 `toml:"output"`
 	CacheRead  float64 `toml:"cache_read"`
 	CacheWrite float64 `toml:"cache_write"`
-	// CacheWriteHour is for entries kept an hour, which Claude Code asks for.
+	// CacheWriteHour is for entries kept an hour, which an agent can ask for.
 	// It is twice the input price if not set.
 	CacheWriteHour float64 `toml:"cache_write_1h"`
 }
@@ -88,8 +88,6 @@ type Model struct {
 	Label, ID, Provider, Effort string
 	Jobs, Context               int
 	Anthropic                   bool
-	Claude                      bool // Played by Claude Code instead of Crush.
-	Login                       bool // The key is a Claude Code login from `claude setup-token`.
 	// Plan means Crush's own Claude login pays. The plan only serves requests
 	// shaped like Claude Code, so none go out that an agent did not write.
 	Plan                 bool
@@ -117,7 +115,7 @@ func New(c Config, label string, spent float64) (*Model, error) {
 		return nil, fmt.Errorf("no provider %q in models.toml", m.Provider)
 	}
 	auth := func(_ context.Context, req *http.Request) error {
-		if key := os.Getenv(p.KeyEnv); key != "" && p.API == "anthropic" && p.Auth != "claude-login" {
+		if key := os.Getenv(p.KeyEnv); key != "" && p.API == "anthropic" {
 			req.Header.Set("X-Api-Key", key)
 		} else if key != "" {
 			req.Header.Set("Authorization", "Bearer "+key)
@@ -144,18 +142,16 @@ func New(c Config, label string, spent float64) (*Model, error) {
 	default:
 		return nil, fmt.Errorf("provider %s: unknown api %q", m.Provider, p.API)
 	}
-	switch m.Agent {
-	case "", "crush":
-		if p.Auth == "claude-login" {
-			return nil, fmt.Errorf("%s: a Claude login only works with agent = \"claude\"", label)
-		}
-	case "claude":
-		if p.API != "anthropic" {
-			return nil, fmt.Errorf("%s: Claude Code needs a provider with api = \"anthropic\"", label)
-		}
-	default:
-		return nil, fmt.Errorf("%s: unknown agent %q", label, m.Agent)
+	// Without this, an old entry would quietly play in Crush under its old name.
+	if m.Agent != "" && m.Agent != "crush" {
+		return nil, fmt.Errorf("%s: agent = %q is no longer supported, every model plays in Crush", label, m.Agent)
 	}
+	switch p.Auth {
+	case "", "crush-hyper", "crush-claude":
+	default:
+		return nil, fmt.Errorf("provider %s: unknown auth %q", m.Provider, p.Auth)
+	}
+
 	if p.KeyEnv != "" && os.Getenv(p.KeyEnv) == "" {
 		return nil, fmt.Errorf("%s needs %s to be set", label, p.KeyEnv)
 	}
@@ -167,7 +163,7 @@ func New(c Config, label string, spent float64) (*Model, error) {
 	}
 	return &Model{
 		Label: label, ID: m.ID, Provider: m.Provider, Effort: m.Effort, Jobs: m.Jobs, Context: m.Context,
-		url: p.URL, auth: auth, client: client, cap: m.Cap, spent: spent, Anthropic: p.API == "anthropic", Claude: m.Agent == "claude", Login: p.Auth == "claude-login", Plan: p.Auth == "crush-claude", Price: m.Price, Serve: m.Serve, CacheWarming: m.CacheWarming, Vision: m.Vision,
+		url: p.URL, auth: auth, client: client, cap: m.Cap, spent: spent, Anthropic: p.API == "anthropic", Plan: p.Auth == "crush-claude", Price: m.Price, Serve: m.Serve, CacheWarming: m.CacheWarming, Vision: m.Vision,
 	}, nil
 }
 
@@ -204,14 +200,6 @@ func (m *Model) Post(ctx context.Context, body []byte, from *http.Request) (*htt
 
 // URL is where the model's requests go.
 func (m *Model) URL() string { return m.url }
-
-// Agent is the program in bin/ that plays this model.
-func (m *Model) Agent() string {
-	if m.Claude {
-		return "claude"
-	}
-	return "crush"
-}
 
 // EffortName is the effort as saved with results.
 func (m *Model) EffortName() string { return cmp.Or(m.Effort, "default") }

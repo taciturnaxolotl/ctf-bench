@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -76,24 +75,15 @@ func ImageID(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-var versions sync.Map
-
-// AgentVersion identifies an agent's build in bin/, which changes separately
-// from this program.
-func AgentVersion(ctx context.Context, agent string) string {
-	if v, ok := versions.Load(agent); ok {
-		return v.(string)
-	}
+// CrushVersion identifies the Crush in bin/, which changes separately from this
+// program. It is empty if that one does not run in the sandbox.
+func CrushVersion(ctx context.Context) string {
 	bin, _ := filepath.Abs("bin")
-	out, code, err := docker(ctx, nil, "run", "--rm", "--network", "none", "-v", bin+":/opt/bench:ro", Image, "/opt/bench/"+agent, "--version")
-	v := strings.TrimSpace(string(out))
-	if agent == "crush" {
-		v += " (server)" // Played through its server, not `crush run`.
+	out, code, err := docker(ctx, nil, "run", "--rm", "--network", "none", "-v", bin+":/opt/bench:ro", Image, "/opt/bench/crush", "--version")
+	if err != nil || code != 0 {
+		return ""
 	}
-	if err == nil && code == 0 {
-		versions.Store(agent, v)
-	}
-	return v
+	return strings.TrimSpace(string(out)) + " (server)" // Played through its server, not `crush run`.
 }
 
 // Start creates the container, copies the files in and starts the services.

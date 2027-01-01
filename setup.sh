@@ -3,26 +3,6 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# ./setup.sh claude also fetches the official Claude Code, to play as an agent.
-if [ "${1:-}" = claude ]; then
-	mkdir -p bin
-	python3 - "$(docker version -f '{{.Server.Arch}}')" "${CLAUDE_VERSION:-2.1.289}" <<'PY'
-import hashlib, json, os, sys, urllib.request
-arch, version = sys.argv[1:]
-base = f"https://downloads.claude.ai/claude-code-releases/{version}/"
-get = lambda path: urllib.request.urlopen(urllib.request.Request(base + path, headers={"User-Agent": "ctf-bench"})).read()
-platform = "linux-" + {"amd64": "x64"}.get(arch, arch)
-data = get(platform + "/claude")
-if hashlib.sha256(data).hexdigest() != json.loads(get("manifest.json"))["platforms"][platform]["checksum"]:
-    sys.exit("Claude Code download does not match its checksum")
-with open("bin/claude.new", "wb") as f:
-    f.write(data)
-os.chmod("bin/claude.new", 0o755)
-os.replace("bin/claude.new", "bin/claude")
-print("Claude Code", version)
-PY
-fi
-
 go build -o ctf-bench .
 ./ctf-bench image
 

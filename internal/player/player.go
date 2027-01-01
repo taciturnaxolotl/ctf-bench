@@ -1,4 +1,4 @@
-// Package player runs Crush or Claude Code in the sandbox and records how it did.
+// Package player runs Crush in the sandbox and records how it did.
 package player
 
 import (
@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -100,30 +99,6 @@ func refused(calls []results.Call) bool {
 	return ok
 }
 
-// claudeArgs runs the unmodified Claude Code through the relay, which it treats
-// as an LLM gateway. The relay swaps the placeholder for the real credential, so
-// the player cannot read it.
-func claudeArgs(m *provider.Model, lim results.Limits) []string {
-	key := "ANTHROPIC_API_KEY=placeholder"
-	if m.Login || m.Plan {
-		key = "CLAUDE_CODE_OAUTH_TOKEN=placeholder"
-	}
-	args := []string{
-		"env", key, "ANTHROPIC_BASE_URL=http://127.0.0.1:47811", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1",
-		"CLAUDE_CODE_MAX_OUTPUT_TOKENS=" + strconv.Itoa(lim.Reply), "/opt/bench/claude", "-p", "--model", m.ID,
-		"--dangerously-skip-permissions", "--disallowedTools=WebFetch,WebSearch",
-	}
-	if !strings.HasPrefix(m.ID, "claude-") {
-		// Its side requests would ask for Haiku, which other providers lack, and
-		// only Anthropic strips the attribution block from the prompt.
-		args = slices.Insert(args, 1, "ANTHROPIC_DEFAULT_HAIKU_MODEL="+m.ID, "CLAUDE_CODE_ATTRIBUTION_HEADER=0")
-	}
-	if m.Effort != "" {
-		args = append(args, "--effort", m.Effort)
-	}
-	return args
-}
-
 // lastPart keeps the end of an error, where the cause is, on one line.
 func lastPart(s string, n int) string {
 	r := []rune(strings.Join(strings.Fields(s), " "))
@@ -153,7 +128,7 @@ func Play(ctx context.Context, m *provider.Model, t *sandbox.Task, lim results.L
 		defer showing.Unlock()
 		var a results.Attempt
 		rel.Snapshot(&a)
-		show(results.Live{Agent: m.Agent(), Task: t.Name, Started: start.UnixMilli(), Turns: a.Turns, Limits: lim, Doing: "working", Output: a.Output, USD: a.USD, Calls: a.Calls})
+		show(results.Live{Task: t.Name, Started: start.UnixMilli(), Turns: a.Turns, Limits: lim, Doing: "working", Output: a.Output, USD: a.USD, Calls: a.Calls})
 	}
 	rel = relay.New(m, t.Flag, lim, change, stop)
 	rel.Spend, rel.Also = tab.Spend, t.Also
@@ -191,12 +166,10 @@ for i in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:47811/v1/models &&
 		return infra(err)
 	}
 
-	if !m.Claude {
-		// The server and its client are how people use Crush. `crush run` is
-		// not: its background jobs cannot report back.
-		if out, code, err := b.Run(ctx, nil, "sh", "-c", startCrush); err != nil || code != 0 {
-			return infra(errors.New("crush server: " + lastPart(strings.TrimSpace(string(out)), 400)))
-		}
+	// The server and its client are how people use Crush. `crush run` is not:
+	// its background jobs cannot report back.
+	if out, code, err := b.Run(ctx, nil, "sh", "-c", startCrush); err != nil || code != 0 {
+		return infra(errors.New("crush server: " + lastPart(strings.TrimSpace(string(out)), 400)))
 	}
 
 	intro := crushIntro
@@ -207,9 +180,6 @@ for i in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:47811/v1/models &&
 	var tail string
 	for range 3 {
 		args := append([]string{"/opt/bench/crushdrive", "-socket", crushSocket, "-dir", "/work", "-data-dir", "/home/ctf/.crush", "-state", "/home/ctf/.crushdrive"}, more...)
-		if m.Claude {
-			args = append(claudeArgs(m, lim), more...)
-		}
 		out, code, err := b.Run(ctx, []byte(prompt), args...)
 		if rel.Decided() || ctx.Err() != nil {
 			break
@@ -246,13 +216,6 @@ for i in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:47811/v1/models &&
 		if err != nil || code != 0 {
 			return infra(errors.New("the sandbox died"))
 		}
-	}
-	if m.Claude {
-		if out, _, err := b.Run(context.WithoutCancel(ctx), nil, "sh", "-c", "cat ~/.claude/projects/*/*.jsonl"); err == nil && len(out) > 0 && db != "" {
-			_ = os.MkdirAll(filepath.Dir(db), 0o755)
-			_ = os.WriteFile(strings.TrimSuffix(db, ".db")+".jsonl", out, 0o644)
-		}
-		return r
 	}
 	if data := b.Read("/home/ctf/.crush/crush.db"); len(data) > 0 && db != "" {
 		_ = os.MkdirAll(filepath.Dir(db), 0o755)

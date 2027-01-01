@@ -9,6 +9,7 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -83,7 +84,7 @@ func command(name string, args []string) error {
 	fs.IntVar(&o.lim.Minutes, "minutes", results.DefaultLimits.Minutes, "minutes per attempt, 0 for no limit")
 	fs.IntVar(&o.within, "within", 0, "count only solves that took at most this many output tokens")
 	fs.StringVar(&o.judge, "judge", "", "model that grades partial progress")
-	fs.BoolVar(&o.replay, "replay", false, "replace attempts played with another agent version or effort")
+	fs.BoolVar(&o.replay, "replay", false, "replace attempts played with another Crush version or effort")
 	_ = fs.Parse(args)
 	switch name {
 	case "image":
@@ -263,7 +264,10 @@ func run(ctx context.Context, o options, labels []string) error {
 		turns []*turn
 	}
 	ledgers := map[string]*results.Ledger{}
-	version := map[string]string{}
+	version := sandbox.CrushVersion(ctx)
+	if version == "" {
+		return errors.New("bin/crush does not run in the sandbox")
+	}
 	var lanes []*line // Lanes run side by side; turns in a lane, in order.
 	byKey := map[string]*line{}
 	for _, label := range labels {
@@ -286,12 +290,6 @@ func run(ctx context.Context, o options, labels []string) error {
 		for _, a := range by[label] {
 			m.Expect(a.USD)
 		}
-		agent := m.Agent()
-		if version[agent] == "" {
-			if version[agent] = sandbox.AgentVersion(ctx, agent); version[agent] == "" {
-				return fmt.Errorf("bin/%s does not run in the sandbox", agent)
-			}
-		}
 		var todo []job
 		changed, why := 0, ""
 		for n := range o.attempts {
@@ -299,7 +297,7 @@ func run(ctx context.Context, o options, labels []string) error {
 				j.n, j.label, j.model = n, label, m
 				a, err := results.Read(results.Path(o.dir, label, j.suite, j.task.Name, n))
 				if err == nil && a.Status != results.Infra && a.Digest == digest(*j.task) && a.Under(o.lim) {
-					diff := a.Changed(version[agent], m.EffortName())
+					diff := a.Changed(version, m.EffortName())
 					if diff == "" {
 						continue
 					}
@@ -390,11 +388,11 @@ func run(ctx context.Context, o options, labels []string) error {
 			_ = results.Save(live, l)
 		}
 		// Another run may have played it while this one was waiting.
-		if a, err := results.Read(path); err == nil && a.At >= began && a.Status != results.Infra && a.Digest == digest(*j.task) && a.Under(o.lim) && a.Changed(version[j.model.Agent()], j.model.EffortName()) == "" {
+		if a, err := results.Read(path); err == nil && a.At >= began && a.Status != results.Infra && a.Digest == digest(*j.task) && a.Under(o.lim) && a.Changed(version, j.model.EffortName()) == "" {
 			return
 		}
 		if err := ledgers[j.model.Provider].Start(held, func() {
-			show(results.Live{Agent: j.model.Agent(), Task: j.task.Name, Started: time.Now().UnixMilli(), Limits: o.lim, Doing: "starting", Calls: []results.Call{}})
+			show(results.Live{Task: j.task.Name, Started: time.Now().UnixMilli(), Limits: o.lim, Doing: "starting", Calls: []results.Call{}})
 		}); err != nil {
 			fmt.Printf("%-24s %-8s %-26s not started, %v\n", j.label, j.suite, j.task.Name, err)
 			return
@@ -413,8 +411,8 @@ func run(ctx context.Context, o options, labels []string) error {
 			return
 		}
 		a.Label, a.Suite, a.N, a.Model, a.Provider, a.Limits = j.label, j.suite, j.n, j.model.ID, j.model.Provider, o.lim
-		a.Digest, a.Image, a.Harness, a.At = digest(*j.task), image, strings.TrimSpace(string(rev))+", "+version[j.model.Agent()], time.Now().Unix()
-		a.Agent, a.Effort, a.Wasted = version[j.model.Agent()], j.model.EffortName(), before.USD+before.Wasted
+		a.Digest, a.Image, a.Harness, a.At = digest(*j.task), image, strings.TrimSpace(string(rev))+", "+version, time.Now().Unix()
+		a.Agent, a.Effort, a.Wasted = version, j.model.EffortName(), before.USD+before.Wasted
 		if err := results.Save(path, a); err != nil {
 			fmt.Fprintln(os.Stderr, "save:", err)
 		}
@@ -565,9 +563,6 @@ func ask(ctx context.Context, o options, kind string, labels []string) error {
 				return err
 			}
 			m.Over = budgetOf(conf, o.dir, m.Provider).Over
-			if m.Claude {
-				return fmt.Errorf("this test does not use an agent, so name the model without Claude Code")
-			}
 			if m.Serve != "" {
 				srv, err := server.Take(ctx, filepath.Join(o.dir, ".servers"), m.URL(), func(s string) { fmt.Println(s) })
 				if err != nil {
