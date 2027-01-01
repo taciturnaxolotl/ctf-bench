@@ -2,6 +2,8 @@ package provider
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -35,5 +37,25 @@ func TestTabKeepsRoomForAttemptsInProgress(t *testing.T) {
 	}
 	if _, err := m.Open(); err == nil {
 		t.Fatal("started with $3 free after a $6 attempt")
+	}
+}
+
+func TestUnknownSettingsAreTurnedDown(t *testing.T) {
+	load := func(text string) (Config, error) {
+		path := filepath.Join(t.TempDir(), "models.toml")
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return Load(path)
+	}
+	if _, err := load("[models.m]\nprovider = \"p\"\nagent = \"claude\"\n"); err == nil {
+		t.Error("an unknown key was accepted")
+	}
+	c, err := load("[providers.p]\nauth = \"claude-login\"\n[models.m]\nprovider = \"p\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(c, "m", 0); err == nil {
+		t.Error("an unknown auth was accepted")
 	}
 }

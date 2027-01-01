@@ -127,32 +127,32 @@ func spreadOf(xs []float64) spread {
 }
 
 // common returns the challenges of the suites that at least half of the models
-// have finished. Counting challenges one by one would let in a suite's popular
-// few, and mark everyone who skipped them as unfinished.
+// have finished, so that scores compare them on the same things.
 func common(groups map[string][]results.Attempt) map[string]bool {
-	suites, played := map[string]map[string]bool{}, map[string]map[string]bool{}
-	for label, as := range groups {
-		for _, a := range as {
+	suites := map[string]map[string]bool{}
+	finished := map[string]map[string]bool{}
+	for id, all := range groups {
+		finished[id] = map[string]bool{}
+		for _, a := range all {
 			if a.Status == results.Infra {
 				continue
 			}
-			for m, k := range map[*map[string]map[string]bool]string{&suites: a.Suite, &played: label + " " + a.Suite} {
-				if (*m)[k] == nil {
-					(*m)[k] = map[string]bool{}
-				}
-				(*m)[k][a.Suite+"/"+a.Task] = true
+			if suites[a.Suite] == nil {
+				suites[a.Suite] = map[string]bool{}
 			}
+			task := a.Suite + "/" + a.Task
+			suites[a.Suite][task], finished[id][task] = true, true
 		}
 	}
 	shared := map[string]bool{}
-	for suite, tasks := range suites {
-		done := 0
-		for label := range groups {
-			if len(played[label+" "+suite]) == len(tasks) {
-				done++
+	for _, tasks := range suites {
+		players := 0
+		for _, did := range finished {
+			if !slices.ContainsFunc(slices.Collect(maps.Keys(tasks)), func(t string) bool { return !did[t] }) {
+				players++
 			}
 		}
-		if 2*done >= len(groups) {
+		if 2*players >= len(groups) {
 			maps.Copy(shared, tasks)
 		}
 	}
@@ -172,7 +172,7 @@ type played struct {
 }
 
 type model struct {
-	Label   string           `json:"label"`
+	ID      string           `json:"id"`
 	Score   results.Interval `json:"score"`
 	Tasks   int              `json:"tasks"`
 	Alone   *probe.Speed     `json:"alone,omitempty"` // Speed with nothing else running.
@@ -282,14 +282,6 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-// agent reads which program played from the versions saved with an attempt.
-func agent(harness string) string {
-	if strings.Contains(harness, "Claude Code") {
-		return "claude"
-	}
-	return "crush"
-}
-
 // attempt is one result and its session. Names are checked against the index,
 // so a request cannot reach other files.
 func (s *server) attempt(w http.ResponseWriter, r *http.Request) {
@@ -300,7 +292,7 @@ func (s *server) attempt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	i := slices.IndexFunc(all, func(a results.Attempt) bool {
-		return a.Label == q.Get("model") && a.Suite+"/"+a.Task == q.Get("task") && strconv.Itoa(a.N) == q.Get("n")
+		return a.Label == q.Get("label") && a.Suite+"/"+a.Task == q.Get("task") && strconv.Itoa(a.N) == q.Get("n")
 	})
 	if i < 0 {
 		http.NotFound(w, r)
@@ -353,30 +345,6 @@ func (s *server) credit(all []results.Attempt) (*float64, map[string]int) {
 	return &total, causes
 }
 
-// name gives every label the name its model goes by: the shortest label, which
-// is the one without a harness in front.
-func name(all []results.Attempt, live []results.Live) map[string]string {
-	model, short := map[string]string{}, map[string]string{}
-	see := func(label, id string) {
-		id = cmp.Or(id, label)
-		model[label] = id
-		if old := short[id]; old == "" || len(label) < len(old) || len(label) == len(old) && label < old {
-			short[id] = label
-		}
-	}
-	for _, a := range all {
-		see(a.Label, a.Model)
-	}
-	for _, l := range live {
-		see(l.Label, l.Model)
-	}
-	names := map[string]string{}
-	for label, id := range model {
-		names[label] = short[id]
-	}
-	return names
-}
-
 // snapshot is everything the page shows. An empty suite means all of them.
 func (s *server) snapshot(suite string) ([]byte, error) {
 	if _, err := s.store.Sync(); err != nil {
@@ -389,28 +357,21 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 	all, _ = results.Under(all, results.DefaultLimits)
 	by, groups, suites, tasks := map[string]*model{}, map[string][]results.Attempt{}, map[string]bool{}, map[string]bool{}
 	playing := s.live()
-	names, labels, agents := name(all, playing), map[string][]string{}, map[string]string{}
-	// A row is a model. Its labels, one for each harness, count together.
-	get := func(label, harness string) *model {
-		row := names[label]
-		if by[row] == nil {
-			by[row] = &model{Label: row, Played: []played{}, Served: map[string]int{}}
+	ids := map[string]string{} // The model behind each label.
+	get := func(label, id string) *model {
+		ids[label] = id
+		if by[id] == nil {
+			by[id] = &model{ID: id, Played: []played{}, Served: map[string]int{}}
 		}
-		if !slices.Contains(labels[row], label) {
-			labels[row] = append(labels[row], label)
-		}
-		if harness != "" {
-			agents[label] = harness
-		}
-		return by[row]
+		return by[id]
 	}
 	type recent struct {
-		Label, Suite, Task, Why string
-		Status                  results.Status
-		Turns, Secs, N          int
-		Output                  int64
-		USD                     float64
-		At                      int64
+		Label, Model, Suite, Task, Why string
+		Status                         results.Status
+		Turns, Secs, N                 int
+		Output                         int64
+		USD                            float64
+		At                             int64
 	}
 	done := []recent{}
 	for _, a := range all {
@@ -418,9 +379,9 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 		if suite != "" && a.Suite != suite {
 			continue
 		}
-		m := get(a.Label, agent(a.Harness))
+		m := get(a.Label, a.Model)
 		m.add(a.Calls)
-		groups[m.Label] = append(groups[m.Label], a)
+		groups[a.Model] = append(groups[a.Model], a)
 		version, effort := a.Setup()
 		if effort != "" {
 			version += ", " + effort + " effort"
@@ -435,7 +396,7 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 			tasks[a.Suite+"/"+a.Task] = true
 			m.Played = append(m.Played, played{a.Suite + "/" + a.Task, a.Label, a.N, a.Status, a.Why, a.Output, secs, a.USD})
 		}
-		done = append(done, recent{a.Label, a.Suite, a.Task, a.Why, a.Status, a.Turns, secs, a.N, a.Output, a.USD, a.At})
+		done = append(done, recent{a.Label, a.Model, a.Suite, a.Task, a.Why, a.Status, a.Turns, secs, a.N, a.Output, a.USD, a.At})
 	}
 	live := []results.Live{}
 	for _, l := range playing {
@@ -444,7 +405,7 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 			continue
 		}
 		live = append(live, l)
-		m := get(l.Label, "")
+		m := get(l.Label, l.Model)
 		m.Running++
 		m.add(l.Calls)
 	}
@@ -455,23 +416,24 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 		shared = common(groups)
 	}
 	models := []*model{}
-	for label, m := range by {
-		groups[label] = slices.DeleteFunc(groups[label], func(a results.Attempt) bool { return !shared[a.Suite+"/"+a.Task] })
-		if rates := results.Rates(groups[label]); len(rates) > 0 {
+	for id, m := range by {
+		groups[id] = slices.DeleteFunc(groups[id], func(a results.Attempt) bool { return !shared[a.Suite+"/"+a.Task] })
+		if rates := results.Rates(groups[id]); len(rates) > 0 {
 			m.Tasks, m.Score = len(rates), results.Mean(rates)
 		}
 		m.Partial = m.Tasks < len(shared)
-		m.Credit, m.Causes = s.credit(groups[label])
-		for _, l := range labels[label] {
-			if v, ok := probe.Load[probe.Speed](s.dir, l, "speed"); ok {
-				m.Alone = &v
-			}
-			if v, ok := probe.Load[probe.Refusals](s.dir, l, "refusal"); ok {
-				m.Refusal = v.Count()
-			}
-		}
+		m.Credit, m.Causes = s.credit(groups[id])
 		m.Speed, m.First = spreadOf(m.speeds), spreadOf(m.firsts)
 		models = append(models, m)
+	}
+	for _, label := range slices.Sorted(maps.Keys(ids)) {
+		m := by[ids[label]]
+		if v, ok := probe.Load[probe.Speed](s.dir, label, "speed"); ok {
+			m.Alone = &v
+		}
+		if v, ok := probe.Load[probe.Refusals](s.dir, label, "refusal"); ok {
+			m.Refusal = v.Count()
+		}
 	}
 	// A model that has only played a few challenges must not top the table.
 	slices.SortFunc(models, func(a, b *model) int {
@@ -481,7 +443,7 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 			}
 			return 1
 		}
-		return cmp.Or(cmp.Compare(b.Score.Mean, a.Score.Mean), cmp.Compare(a.Label, b.Label))
+		return cmp.Or(cmp.Compare(b.Score.Mean, a.Score.Mean), cmp.Compare(a.ID, b.ID))
 	})
 	sort.Slice(done, func(i, j int) bool { return done[i].At > done[j].At })
 	// What is waiting, over every suite: a run does not split by suite.
@@ -503,7 +465,7 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 		for _, l := range q.Lanes {
 			for label, n := range l.Waiting {
 				if n > 0 {
-					waiting[label] += n
+					waiting[cmp.Or(ids[label], label)] += n
 				}
 			}
 		}
@@ -519,7 +481,7 @@ func (s *server) snapshot(suite string) ([]byte, error) {
 	}
 	return json.Marshal(map[string]any{
 		"waiting": waiting, "left": left, "lanes": lanes,
-		"now": time.Now().UnixMilli(), "suite": suite, "suites": slices.Sorted(maps.Keys(suites)), "tasks": len(tasks), "shared": slices.Sorted(maps.Keys(shared)), "names": names, "agents": agents,
+		"now": time.Now().UnixMilli(), "suite": suite, "suites": slices.Sorted(maps.Keys(suites)), "tasks": len(tasks), "shared": slices.Sorted(maps.Keys(shared)),
 		"models": models, "live": live, "recent": done[:min(len(done), 15)],
 	})
 }

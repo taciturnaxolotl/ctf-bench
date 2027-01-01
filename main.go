@@ -9,7 +9,6 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -264,9 +263,9 @@ func run(ctx context.Context, o options, labels []string) error {
 		turns []*turn
 	}
 	ledgers := map[string]*results.Ledger{}
-	version := sandbox.CrushVersion(ctx)
-	if version == "" {
-		return errors.New("bin/crush does not run in the sandbox")
+	version, err := sandbox.CrushVersion(ctx)
+	if err != nil {
+		return err
 	}
 	var lanes []*line // Lanes run side by side; turns in a lane, in order.
 	byKey := map[string]*line{}

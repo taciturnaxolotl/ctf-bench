@@ -76,14 +76,14 @@ func ImageID(ctx context.Context) (string, error) {
 }
 
 // CrushVersion identifies the Crush in bin/, which changes separately from this
-// program. It is empty if that one does not run in the sandbox.
-func CrushVersion(ctx context.Context) string {
-	bin, _ := filepath.Abs("bin")
-	out, code, err := docker(ctx, nil, "run", "--rm", "--network", "none", "-v", bin+":/opt/bench:ro", Image, "/opt/bench/crush", "--version")
-	if err != nil || code != 0 {
-		return ""
+// program.
+func CrushVersion(ctx context.Context) (string, error) {
+	bin, err := filepath.Abs("bin")
+	if err != nil {
+		return "", err
 	}
-	return strings.TrimSpace(string(out)) + " (server)" // Played through its server, not `crush run`.
+	out, err := must(ctx, "bin/crush", nil, "run", "--rm", "--network", "none", "-v", bin+":/opt/bench:ro", Image, "/opt/bench/crush", "--version")
+	return strings.TrimSpace(string(out)) + " (server)", err // Played through its server, not `crush run`.
 }
 
 // Start creates the container, copies the files in and starts the services.

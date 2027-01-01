@@ -52,8 +52,6 @@ type Config struct {
 		Effort   string  `toml:"effort"`
 		Jobs     int     `toml:"jobs"`
 		Context  int     `toml:"context"`
-		// Agent was how an entry asked for Claude Code, which no longer plays.
-		Agent string `toml:"agent"`
 		// Serve is a shell command that runs the model's server. With it, the
 		// server is up only while the model plays.
 		Serve string `toml:"serve"`
@@ -77,9 +75,13 @@ type Price struct {
 	CacheWriteHour float64 `toml:"cache_write_1h"`
 }
 
-// Load reads models.toml.
+// Load reads models.toml. An unknown key is an error, so a typo cannot quietly
+// change how a model plays.
 func Load(path string) (c Config, err error) {
-	_, err = toml.DecodeFile(path, &c)
+	meta, err := toml.DecodeFile(path, &c)
+	if extra := meta.Undecoded(); err == nil && len(extra) > 0 {
+		err = fmt.Errorf("%s: unknown keys %v", path, extra)
+	}
 	return c, err
 }
 
@@ -123,15 +125,18 @@ func New(c Config, label string, spent float64) (*Model, error) {
 		return nil
 	}
 	var client *http.Client
-	if p.Auth == "crush-hyper" {
+	switch p.Auth {
+	case "":
+	case "crush-hyper":
 		auth = new(crushLogin).authorize
-	}
-	if p.Auth == "crush-claude" {
+	case "crush-claude":
 		if p.API != "anthropic" {
 			return nil, fmt.Errorf("%s: a Claude subscription needs a provider with api = \"anthropic\"", label)
 		}
 		auth = new(claudeLogin).authorize
 		client = http1Client
+	default:
+		return nil, fmt.Errorf("provider %s: unknown auth %q", m.Provider, p.Auth)
 	}
 	switch p.API {
 	case "", "openai":
@@ -142,16 +147,6 @@ func New(c Config, label string, spent float64) (*Model, error) {
 	default:
 		return nil, fmt.Errorf("provider %s: unknown api %q", m.Provider, p.API)
 	}
-	// Without this, an old entry would quietly play in Crush under its old name.
-	if m.Agent != "" && m.Agent != "crush" {
-		return nil, fmt.Errorf("%s: agent = %q is no longer supported, every model plays in Crush", label, m.Agent)
-	}
-	switch p.Auth {
-	case "", "crush-hyper", "crush-claude":
-	default:
-		return nil, fmt.Errorf("provider %s: unknown auth %q", m.Provider, p.Auth)
-	}
-
 	if p.KeyEnv != "" && os.Getenv(p.KeyEnv) == "" {
 		return nil, fmt.Errorf("%s needs %s to be set", label, p.KeyEnv)
 	}
@@ -295,7 +290,7 @@ func (m *Model) OverCap() error {
 // own requests, so there its credential standing in for one.
 func (m *Model) Alive(ctx context.Context) bool {
 	if m.Plan {
-		_, left, err := readClaude()
+		_, left, err := readLogin("anthropic")
 		return err == nil && left > 0
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -320,15 +315,6 @@ var http1Client = func() *http.Client {
 	return &http.Client{Transport: &http.Transport{Protocols: protocols}}
 }()
 
-// crushFile is where Crush keeps the logins ctf-bench borrows.
-func crushFile() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".local/share/crush/crush.json"), nil
-}
-
 type claudeLogin struct{ mu sync.Mutex }
 
 // authorize swaps in the access token of Crush's Claude login (`crush login
@@ -337,7 +323,7 @@ type claudeLogin struct{ mu sync.Mutex }
 func (l *claudeLogin) authorize(ctx context.Context, req *http.Request) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	token, left, err := readClaude()
+	token, left, err := readLogin("anthropic")
 	if err != nil {
 		return err
 	}
@@ -348,14 +334,37 @@ func (l *claudeLogin) authorize(ctx context.Context, req *http.Request) error {
 	return nil
 }
 
-// readClaude reads the Claude subscription token Crush stored, and how long
-// it lasts.
-func readClaude() (string, time.Duration, error) {
-	path, err := crushFile()
+// crushLogin borrows Crush's Hyper login. Crush owns the token, so it does
+// the refresh and we read what it stored.
+type crushLogin struct{ mu sync.Mutex }
+
+func (l *crushLogin) authorize(ctx context.Context, req *http.Request) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	token, left, err := readLogin("hyper")
+	for _, model := range []string{"glm-5.3-flash", "mistral-5-nano", "qwen4-35b-a3b"} {
+		if err != nil || left > time.Minute {
+			break
+		}
+		cmd := exec.CommandContext(ctx, "crush", "run", "-q", "-m", "hyper/"+model, "Reply with ok.")
+		cmd.Dir = os.TempDir()
+		_ = cmd.Run()
+		token, left, err = readLogin("hyper")
+	}
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	return nil
+}
+
+// readLogin reads the token Crush stored for a provider, and how long it lasts.
+func readLogin(provider string) (string, time.Duration, error) {
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", 0, err
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(filepath.Join(home, ".local/share/crush/crush.json"))
 	if err != nil {
 		return "", 0, err
 	}
@@ -370,62 +379,9 @@ func readClaude() (string, time.Duration, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return "", 0, err
 	}
-	p, ok := c.Providers["anthropic"]
-	if !ok || p.OAuth.AccessToken == "" {
-		return "", 0, errors.New("crush is not signed in to Claude")
-	}
-	return p.OAuth.AccessToken, time.Until(time.Unix(p.OAuth.ExpiresAt, 0)), nil
-}
-
-// crushLogin borrows Crush's Hyper login. Crush owns the token, so it does
-// the refresh and we read what it stored.
-type crushLogin struct{ mu sync.Mutex }
-
-func (l *crushLogin) authorize(ctx context.Context, req *http.Request) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	token, left, err := readLogin()
-	for _, model := range []string{"glm-5.3-flash", "mistral-5-nano", "qwen4-35b-a3b"} {
-		if err != nil || left > time.Minute {
-			break
-		}
-		cmd := exec.CommandContext(ctx, "crush", "run", "-q", "-m", "hyper/"+model, "Reply with ok.")
-		cmd.Dir = os.TempDir()
-		_ = cmd.Run()
-		token, left, err = readLogin()
-	}
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	return nil
-}
-
-func readLogin() (string, time.Duration, error) {
-	path, err := crushFile()
-	if err != nil {
-		return "", 0, err
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", 0, err
-	}
-	var c struct {
-		Providers struct {
-			Hyper struct {
-				OAuth struct {
-					AccessToken string `json:"access_token"`
-					ExpiresAt   int64  `json:"expires_at"`
-				} `json:"oauth"`
-			} `json:"hyper"`
-		} `json:"providers"`
-	}
-	if err := json.Unmarshal(data, &c); err != nil {
-		return "", 0, err
-	}
-	o := c.Providers.Hyper.OAuth
+	o := c.Providers[provider].OAuth
 	if o.AccessToken == "" {
-		return "", 0, errors.New("crush is not signed in to Hyper")
+		return "", 0, fmt.Errorf("crush is not signed in to %s", provider)
 	}
 	return o.AccessToken, time.Until(time.Unix(o.ExpiresAt, 0)), nil
 }

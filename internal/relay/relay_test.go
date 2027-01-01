@@ -202,20 +202,3 @@ func TestOtherWaysToWriteTheFlagCount(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 }
-
-func TestEntriesForClaudeCodeAreTurnedDown(t *testing.T) {
-	conf := filepath.Join(t.TempDir(), "models.toml")
-	if err := os.WriteFile(conf, []byte("[providers.p]\nurl = \"http://x\"\n[providers.q]\nurl = \"http://x\"\nauth = \"claude-login\"\n"+
-		"[models.old]\nprovider = \"p\"\nagent = \"claude\"\nid = \"m\"\n[models.login]\nprovider = \"q\"\nid = \"m\"\n[models.fine]\nprovider = \"p\"\nagent = \"crush\"\nid = \"m\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	c, err := provider.Load(conf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for label, ok := range map[string]bool{"old": false, "login": false, "fine": true} {
-		if _, err := provider.New(c, label, 0); (err == nil) != ok {
-			t.Errorf("%s: %v", label, err)
-		}
-	}
-}
