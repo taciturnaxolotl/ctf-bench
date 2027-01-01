@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -111,6 +112,41 @@ func (d *driver) attach(ctx context.Context, p place) (<-chan struct{}, error) {
 	return gone, nil
 }
 
+// helped reports whether a subagent still works for the session. An agent may
+// end its turn to wait for one, as its report wakes it. Crush counts only shells
+// as running jobs, so this looks at the session each dispatch opened.
+func (d *driver) helped(ctx context.Context, p place) (bool, error) {
+	var all []struct {
+		ID    string `json:"id"`
+		Parts []struct {
+			Type string `json:"type"`
+			Data struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"data"`
+		} `json:"parts"`
+	}
+	if err := d.call(ctx, "GET", "/workspaces/"+p.Workspace+"/sessions/"+p.Session+"/messages", nil, &all); err != nil {
+		return false, err
+	}
+	for _, m := range all {
+		for _, part := range m.Parts {
+			if part.Type != "tool_call" || !strings.HasPrefix(part.Data.Name, "agent") {
+				continue
+			}
+			var s struct {
+				Busy bool `json:"is_busy"`
+			}
+			// A dispatch that was turned down has no session, so an error is a no.
+			err := d.call(ctx, "GET", "/workspaces/"+p.Workspace+"/agent/sessions/"+url.PathEscape(m.ID+"$$"+part.Data.ID), nil, &s)
+			if err == nil && s.Busy {
+				return true, nil
+			}
+		}
+	}
+	return false, ctx.Err()
+}
+
 // wait returns once the agent is idle with nothing queued or running.
 func (d *driver) wait(ctx context.Context, p place) error {
 	at := "/workspaces/" + p.Workspace + "/agent/sessions/" + p.Session
@@ -125,9 +161,16 @@ func (d *driver) wait(ctx context.Context, p place) error {
 		if err := errors.Join(d.call(ctx, "GET", at+"/jobs/running", nil, &jobs), d.call(ctx, "GET", at+"/prompts/queued", nil, &queued), d.call(ctx, "GET", at, nil, &s)); err != nil {
 			return err
 		}
+		working := s.Busy || queued > 0
+		if !working {
+			var err error
+			if working, err = d.helped(ctx, p); err != nil {
+				return err
+			}
+		}
 		now := time.Now()
 		switch {
-		case s.Busy || queued > 0:
+		case working:
 			idle, alone = time.Time{}, time.Time{}
 		case jobs > 0:
 			idle = time.Time{}

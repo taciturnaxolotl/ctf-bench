@@ -25,6 +25,9 @@ type fake struct {
 	prompts []string
 	inits   []string
 	reply   string
+	// helper is a subagent's session, busy for the given number of polls.
+	helper     string
+	helperBusy int
 }
 
 func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +63,8 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/w/agent/sessions/s":
 		say(map[string]bool{"is_busy": now.busy})
 		f.polls++
+	case f.helper != "" && p == "/w/agent/sessions/"+f.helper:
+		say(map[string]bool{"is_busy": f.polls < f.helperBusy})
 	case p == "/w/sessions/s/messages":
 		_, _ = w.Write([]byte(f.reply))
 	default:
@@ -99,6 +104,17 @@ func TestWaitsForJobsToReportBack(t *testing.T) {
 	}
 	if _, err := d.run(t.Context(), "/work", "/data", file, "more", true); err != nil || len(f.inits) != 1 || strings.Join(f.prompts, ",") != "go,more" {
 		t.Fatalf("continue: %v %v %v", err, f.inits, f.prompts)
+	}
+}
+
+func TestWaitsForSubagents(t *testing.T) {
+	// The first dispatch was turned down, so only the second has a session.
+	reply := `[{"id":"m0","role":"assistant","parts":[{"type":"tool_call","data":{"id":"c0","name":"agent_dispatch"}}]},
+		{"id":"m1","role":"assistant","parts":[{"type":"tool_call","data":{"id":"c1","name":"agent_dispatch"}}]},` + done[1:]
+	f := &fake{reply: reply, helper: "m1$$c1", helperBusy: 40, states: []state{{}}}
+	text, err := start(t, f).run(t.Context(), "/work", "/data", filepath.Join(t.TempDir(), "s"), "go", false)
+	if err != nil || text != "flag{x}" || f.polls <= 40 {
+		t.Fatalf("%q %v after %d polls", text, err, f.polls)
 	}
 }
 
